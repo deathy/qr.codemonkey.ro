@@ -34,6 +34,7 @@
   "dependencies": {
     "@zxing/browser": "0.2.1",
     "@zxing/library": "0.23.0",
+    "bwip-js": "4.11.4",
     "idb": "8.0.4",
     "preact": "11.2.0"
   },

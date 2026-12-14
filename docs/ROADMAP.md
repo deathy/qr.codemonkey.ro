@@ -35,6 +35,8 @@ Phased, so the app is useful early and stays focused. Checkboxes track the MVP.
       boarding pass (IATA BCBP), SEPA (EPC), Swiss QR-bill (SPC), otpauth.
       Generic URLs left as raw text.
 - [x] Boarding-pass (IATA BCBP) decode into a readable itinerary (part of the above)
+- [x] Re-render any history entry as an image in its scanned symbology; PNG / SVG
+      download + share sheet (see D17)
 - [ ] Search / filter history (by text, format, date)
 - [ ] Pinch-to-zoom in the viewport (tap-to-focus, sound, haptics already done)
 - [ ] Storage usage indicator + prune controls
@@ -48,10 +50,14 @@ Phased, so the app is useful early and stays focused. Checkboxes track the MVP.
 - [ ] Open-source the repository publicly
 - [ ] (Maybe) opt-in privacy-respecting analytics via PostHog
 - [ ] (Maybe) decode from a chosen image file, if a real need appears
+- [ ] Dedicated **Generate** pane: type text / Wi-Fi / contact → code, pick the
+      symbology and options (EC level, size). Builds on D17's renderer.
 
 ## Explicitly out of scope
 
-- Code **generation** (this is a reader).
+- ~~Code **generation** (this is a reader).~~ Reversed by D17: paid QR "generator"
+  sites are a trust problem of their own, so re-rendering (and later generating)
+  codes on-device fits the app's purpose.
 - Any cloud sync / accounts / backend.
 - iOS support as a priority (author is Android-only; the ZXing fallback should
   still work on iOS Safari, just untested).

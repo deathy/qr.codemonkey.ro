@@ -385,6 +385,38 @@ button.active {
   gap: 6px;
   flex-wrap: wrap;
 }
+.code-image {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* Always dark-on-white, whatever the theme: that is what scanners expect. */
+.code-image-frame {
+  background: #fff;
+  color: #475569;
+  border-radius: 8px;
+  padding: 8px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 80px;
+}
+.code-image-frame img {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  height: auto;
+}
+.code-image-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}
+.code-image-error {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--danger);
+}
 
 input[type='text'],
 select {

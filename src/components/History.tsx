@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ScanEntry } from '../lib/types';
 import { formatLabel } from '../lib/content';
 import { parsePayload, kindLabel } from '../lib/parse';
 import { ParsedBody, ParsedActions } from './ParsedCard';
 import { getImage } from '../lib/db';
+import { barcodeSpec } from '../lib/barcode-spec';
+import { CodeImage } from './CodeImage';
 
 interface Props {
   entries: ScanEntry[];
@@ -71,6 +73,8 @@ function EntryRow({
   onNote: (id: string, note: string) => void;
 }) {
   const parsed = parsePayload(entry.code);
+  const render = useMemo(() => barcodeSpec(entry.format, entry.code), [entry.format, entry.code]);
+  const [showCode, setShowCode] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(entry.note ?? '');
   const [copied, setCopied] = useState(false);
@@ -147,6 +151,8 @@ function EntryRow({
         entry.note && <div class="note" onClick={() => setEditing(true)}>📝 {entry.note}</div>
       )}
 
+      {showCode && render.ok && <CodeImage entry={entry} spec={render.spec} />}
+
       <div class="entry-actions">
         <button onClick={copy}>{copied ? 'Copied ✓' : 'Copy'}</button>
         {parsed.kind === 'url' && (
@@ -157,6 +163,15 @@ function EntryRow({
         <ParsedActions parsed={parsed} />
         {!editing && (
           <button onClick={() => setEditing(true)}>{entry.note ? 'Edit note' : 'Add note'}</button>
+        )}
+        {render.ok && (
+          <button
+            class={showCode ? 'active' : undefined}
+            onClick={() => setShowCode((v) => !v)}
+            title="Re-create this code as an image you can save or share"
+          >
+            {showCode ? 'Hide code' : 'Show code'}
+          </button>
         )}
         <span class="spacer" />
         <button class="danger" onClick={() => onDelete(entry.id)}>Delete</button>

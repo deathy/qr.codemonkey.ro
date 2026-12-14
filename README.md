@@ -36,6 +36,9 @@ it doesn't need.
 - Optional **GPS location** capture per scan (off by default).
 - Optional **camera frame** capture per scan (off by default).
 - **Export everything to JSON** (images inlined as data URLs; self-contained).
+- **Re-create any scanned code as an image** — same symbology it was scanned as (QR,
+  Aztec, Data Matrix, PDF417, EAN/UPC, Code 128/39/93, Codabar, ITF); save as PNG or
+  SVG, or share. Rendered on-device, nothing uploaded.
 
 ## How it scans
 

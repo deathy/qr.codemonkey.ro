@@ -216,3 +216,38 @@ features, not incidentals.
   the detected browser/OS** (`src/lib/camera-help.ts`, pure + unit-tested). In-app
   browsers get an "Open in Safari / browser" warning up front. A `permissions` change
   listener restarts the camera when the user flips the setting with the page open.
+
+## D17 — Re-render scanned codes as images (bwip-js)
+
+- **Problem:** People pay QR "generator" sites for something that is a free, open
+  standard — and many of those sites are scammy (paywalled downloads, codes that
+  redirect through their tracking domain and break when the subscription lapses).
+  "Code generation" was previously out of scope; this reverses that, gradually.
+- **Decision (step 1):** Every history entry gets **Show code**: the payload is
+  re-encoded **in the symbology it was scanned as**, previewed, and offered as
+  **PNG** (≈1024px, integer scale so modules stay crisp), **SVG** (vector, for print),
+  or via the **share sheet** where the browser can share files. Always dark on white
+  with a proper quiet zone (QR 4 modules, linear 10), so the image scans on any
+  backdrop. A dedicated Generate pane may come later on the same renderer.
+- **Library:** `bwip-js` (MIT, zero dependencies) — a port of Barcode Writer in Pure
+  PostScript, which covers every symbology we scan. Imported per-encoder from its
+  platform-neutral `bwip-js/generic` build so the bundler drops the ~100 we don't
+  use (~314 KB / 103 KB gz instead of ~2 MB), and **lazy-loaded** on first
+  Show code — the scanner never downloads it. The service worker precaches the
+  chunk, so it works offline. The `qrcode` dev-dependency stays for icon generation.
+- **What "same" means:** the image decodes to **exactly the stored text, as the same
+  symbology** — not a pixel copy. QR version / EC level, Data Matrix shape, PDF417
+  columns, and GS1 (FNC1) semantics aren't recoverable from decoded text, so the
+  encoder's defaults are used. Per-format details (in `src/lib/barcode-spec.ts`,
+  pure + unit-tested): Code 39/93 switch to their Full ASCII variants only when the
+  text needs it; Code 93 check characters are re-added (readers strip them); Codabar
+  keeps the start/stop characters a reader returned, else uses `A…A`; Code 128 text is
+  passed as Latin-1 bytes (FNC4) rather than UTF-8; 2D codes carry UTF-8.
+- **Verification:** the unit tests round-trip every supported format through ZXing
+  (encode → raster → decode → same text and format). zxing-js **cannot read UPC-E at
+  all** (its `UPCEANReader.decodeRow` calls the static `decodeEnd`, bypassing
+  `UPCEReader`'s override), so the test decodes UPC-E from the bar widths itself.
+  Side effect worth knowing: the ZXing fallback engine (desktop Firefox, iOS) can't
+  scan UPC-E today; the native detector can.
+- **Also fixed:** ZXing reports `pdf_417` while the native API says `pdf417`;
+  `normalizeFormat` maps both, so the label shows "PDF417" either way.

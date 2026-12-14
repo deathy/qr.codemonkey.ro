@@ -1,4 +1,5 @@
 // Symbology label helper. Payload interpretation lives in parse.ts.
+import { normalizeFormat } from './barcode-spec';
 
 /** Pretty, human-readable name for a symbology code. */
 export function formatLabel(format: string): string {
@@ -17,5 +18,5 @@ export function formatLabel(format: string): string {
     codabar: 'Codabar',
     itf: 'ITF'
   };
-  return map[format] ?? format;
+  return map[normalizeFormat(format)] ?? format;
 }

@@ -1,0 +1,116 @@
+import { useEffect, useState } from 'preact/hooks';
+import type { ScanEntry } from '../lib/types';
+import { normalizeFormat, type BarcodeSpec } from '../lib/barcode-spec';
+import { formatLabel } from '../lib/content';
+import { downloadBlob } from '../lib/download';
+
+// Re-rendered image of a history entry, in the symbology it was scanned as.
+// bwip-js is loaded on first use only (dynamic import), never by the scanner.
+
+/** Preview / SVG-download scale: big enough to open at a usable size. */
+const PREVIEW_SCALE = 3;
+
+const loadRenderer = () => import('../lib/barcode-render');
+
+function canShareFiles(): boolean {
+  try {
+    return Boolean(
+      navigator.canShare?.({ files: [new File([''], 'x.png', { type: 'image/png' })] })
+    );
+  } catch {
+    return false;
+  }
+}
+
+function errorText(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  // bwip-js errors look like "bwipp.ean13badCheckDigit#4718: Incorrect EAN-13 check digit provided"
+  return msg.replace(/^bwipp?(-js)?[.:][^:]*:\s*/, '');
+}
+
+export function CodeImage({ entry, spec }: { entry: ScanEntry; spec: BarcodeSpec }) {
+  const [svg, setSvg] = useState<string | null>(null);
+  const [svgUrl, setSvgUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const label = formatLabel(entry.format);
+  const baseName = `${normalizeFormat(entry.format)}-${new Date(entry.timestamp)
+    .toISOString()
+    .slice(0, 19)
+    .replace(/[:T]/g, '-')}`;
+
+  useEffect(() => {
+    let url: string | null = null;
+    let cancelled = false;
+    loadRenderer()
+      .then(({ renderSvg }) => {
+        if (cancelled) return;
+        const out = renderSvg(spec, PREVIEW_SCALE).svg;
+        url = URL.createObjectURL(new Blob([out], { type: 'image/svg+xml' }));
+        setSvg(out);
+        setSvgUrl(url);
+      })
+      .catch((err) => !cancelled && setError(errorText(err)));
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [spec]);
+
+  async function png(): Promise<Blob | null> {
+    setBusy(true);
+    try {
+      return await (await loadRenderer()).renderPng(spec);
+    } catch (err) {
+      setError(errorText(err));
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function savePng() {
+    const blob = await png();
+    if (blob) downloadBlob(`${baseName}.png`, blob);
+  }
+
+  function saveSvg() {
+    if (svg) downloadBlob(`${baseName}.svg`, new Blob([svg], { type: 'image/svg+xml' }));
+  }
+
+  async function share() {
+    const blob = await png();
+    if (!blob) return;
+    try {
+      await navigator.share({
+        files: [new File([blob], `${baseName}.png`, { type: 'image/png' })],
+        title: label
+      });
+    } catch {
+      /* user dismissed the share sheet, or sharing failed: nothing to do */
+    }
+  }
+
+  if (error) {
+    return <p class="code-image-error">Can't draw this {label}: {error}</p>;
+  }
+
+  return (
+    <div class="code-image">
+      <div class="code-image-frame">
+        {svgUrl ? <img src={svgUrl} alt={`${label} for this scan`} /> : <span>Rendering…</span>}
+      </div>
+      <p class="code-image-hint">
+        Re-created from the saved text as a {label}. It scans to the same content, but may not
+        look identical to the original.
+      </p>
+      <div class="entry-actions">
+        <button onClick={savePng} disabled={!svgUrl || busy}>Save PNG</button>
+        <button onClick={saveSvg} disabled={!svg}>Save SVG</button>
+        {canShareFiles() && (
+          <button onClick={share} disabled={!svgUrl || busy}>Share…</button>
+        )}
+      </div>
+    </div>
+  );
+}
