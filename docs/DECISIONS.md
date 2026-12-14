@@ -244,10 +244,21 @@ features, not incidentals.
   keeps the start/stop characters a reader returned, else uses `A…A`; Code 128 text is
   passed as Latin-1 bytes (FNC4) rather than UTF-8; 2D codes carry UTF-8.
 - **Verification:** the unit tests round-trip every supported format through ZXing
-  (encode → raster → decode → same text and format). zxing-js **cannot read UPC-E at
-  all** (its `UPCEANReader.decodeRow` calls the static `decodeEnd`, bypassing
-  `UPCEReader`'s override), so the test decodes UPC-E from the bar widths itself.
-  Side effect worth knowing: the ZXing fallback engine (desktop Firefox, iOS) can't
-  scan UPC-E today; the native detector can.
+  (encode → raster → decode → same text and format), UPC-E included.
+- **UPC-E on the ZXing engine:** these round-trips showed that zxing-js
+  (`@zxing/library` 0.23.0, the latest) **cannot read UPC-E at all**:
+  `UPCEANReader.decodeRow` calls the static `decodeEnd` / `checkChecksum`, bypassing
+  `UPCEReader`'s overrides, and the port of `UPCEReader` itself has further bugs
+  (`decodeMiddle` returns no text; the number-system, UPC-A expansion and parity
+  tables are wrong). So the ZXing fallback engine (desktop Firefox, iOS) never
+  scanned UPC-E; the native detector always did. **Fix:** `src/lib/zxing-setup.ts`
+  wraps `UPCEANReader.prototype.decodeRow` once, when ZXing loads: readers reporting
+  `UPC_E` get a port of the Java original's logic built on ZXing's own (working)
+  guard, digit and checksum helpers; EAN-13/8 and UPC-A run the original code.
+  `UPCEReader` isn't exported, so the patch reaches its parent through the exported
+  `EAN13Reader` instead of a deep import, which would risk patching a different
+  build (esm vs cjs) than the one decoding. Tested in `zxing-setup.test.ts` with
+  every expansion rule and both number systems. 2/5-digit add-ons aren't ported (we
+  don't read them). Drop the patch once upstream fixes UPC-E.
 - **Also fixed:** ZXing reports `pdf_417` while the native API says `pdf417`;
   `normalizeFormat` maps both, so the label shows "PDF417" either way.

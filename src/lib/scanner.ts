@@ -1,4 +1,6 @@
 import type { IScannerControls } from '@zxing/browser';
+import type { DecodeHintType } from '@zxing/library';
+import { installUpcEFix, zxingHints } from './zxing-setup';
 
 // Hybrid scanner:
 //  - Native Barcode Detection API when present (Android Chrome / the target
@@ -62,28 +64,17 @@ const NATIVE_FORMATS: BarcodeFormat[] = [
 type ZxingModule = {
   BrowserMultiFormatReader: typeof import('@zxing/browser').BrowserMultiFormatReader;
   ZXingFormat: typeof import('@zxing/library').BarcodeFormat;
-  hints: Map<number, unknown>;
+  hints: Map<DecodeHintType, unknown>;
 };
 let zxingPromise: Promise<ZxingModule> | null = null;
 function loadZxing(): Promise<ZxingModule> {
   if (!zxingPromise) {
     zxingPromise = (async () => {
-      const [{ BrowserMultiFormatReader }, { DecodeHintType, BarcodeFormat: ZXingFormat }] =
+      const [{ BrowserMultiFormatReader }, lib] =
         await Promise.all([import('@zxing/browser'), import('@zxing/library')]);
-      const hints = new Map<number, unknown>([
-        [
-          DecodeHintType.POSSIBLE_FORMATS,
-          [
-            ZXingFormat.AZTEC, ZXingFormat.CODE_128, ZXingFormat.CODE_39,
-            ZXingFormat.CODE_93, ZXingFormat.CODABAR, ZXingFormat.DATA_MATRIX,
-            ZXingFormat.EAN_13, ZXingFormat.EAN_8, ZXingFormat.ITF,
-            ZXingFormat.PDF_417, ZXingFormat.QR_CODE, ZXingFormat.UPC_A,
-            ZXingFormat.UPC_E
-          ]
-        ],
-        [DecodeHintType.TRY_HARDER, true]
-      ]);
-      return { BrowserMultiFormatReader, ZXingFormat, hints };
+      // zxing-js can't decode UPC-E without this; see zxing-setup.ts.
+      installUpcEFix(lib);
+      return { BrowserMultiFormatReader, ZXingFormat: lib.BarcodeFormat, hints: zxingHints(lib) };
     })();
   }
   return zxingPromise;

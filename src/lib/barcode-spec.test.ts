@@ -1,93 +1,28 @@
 import { describe, it, expect } from 'vitest';
-import bwipjs from 'bwip-js/generic';
+import * as zxing from '@zxing/library';
 import {
   BarcodeFormat,
-  BinaryBitmap,
   BitArray,
   Code39Reader,
   DecodeHintType,
-  HybridBinarizer,
-  MultiFormatReader,
-  RGBLuminanceSource
+  MultiFormatReader
 } from '@zxing/library';
 import { barcodeSpec, normalizeFormat, RENDERABLE_FORMATS, type BarcodeSpec } from './barcode-spec';
+import { installUpcEFix } from './zxing-setup';
+import { rasterize, toBitmap } from './test-support/raster';
 
 // Round-trip: encode with bwip-js using the spec's encoder + options, raster the
 // raw module matrix / bar widths into a bitmap, decode it with ZXing (our own
-// scanner engine) and check we get back the same symbology and text.
+// scanner engine, including its UPC-E fix) and check we get back the same
+// symbology and text.
 // Test data is fictional / canonical public examples only (see D15).
 
-type Raw1D = { sbs: number[] };
-type Raw2D = { pixs: number[]; pixx: number; pixy: number };
-
-const MODULE = 4; // pixels per module
-const QUIET = 12; // modules of white around the symbol
-
-function rasterize(spec: BarcodeSpec): { lum: Uint8ClampedArray; w: number; h: number } {
-  const raw = bwipjs.raw(spec.bcid, spec.text, { ...spec.opts, includetext: false })[0] as Raw1D | Raw2D;
-  if ('pixs' in raw) {
-    const w = (raw.pixx + 2 * QUIET) * MODULE;
-    const h = (raw.pixy + 2 * QUIET) * MODULE;
-    const lum = new Uint8ClampedArray(w * h).fill(255);
-    for (let y = 0; y < raw.pixy; y++) {
-      for (let x = 0; x < raw.pixx; x++) {
-        if (!raw.pixs[y * raw.pixx + x]) continue;
-        for (let dy = 0; dy < MODULE; dy++) {
-          const row = ((y + QUIET) * MODULE + dy) * w;
-          lum.fill(0, row + (x + QUIET) * MODULE, row + (x + QUIET + 1) * MODULE);
-        }
-      }
-    }
-    return { lum, w, h };
-  }
-  const modules = raw.sbs.reduce((a, b) => a + b, 0);
-  const w = (modules + 2 * QUIET) * MODULE;
-  const h = 40;
-  const lum = new Uint8ClampedArray(w * h).fill(255);
-  let x = QUIET;
-  raw.sbs.forEach((width, i) => {
-    if (i % 2 === 0) {
-      for (let y = 0; y < h; y++) lum.fill(0, y * w + x * MODULE, y * w + (x + width) * MODULE);
-    }
-    x += width;
-  });
-  return { lum, w, h };
-}
-
-// zxing-js cannot read UPC-E at all: UPCEANReader.decodeRow calls the static
-// UPCEANReader.decodeEnd, so UPCEReader's end-guard override is never used.
-// Decode UPC-E here from the bar widths instead (GS1 General Specifications).
-const UPCE_L = ['3211', '2221', '2122', '1411', '1132', '1231', '1114', '1312', '1213', '3112'];
-const UPCE_G = ['1123', '1222', '2212', '1141', '2311', '1321', '4111', '2131', '3121', '2113'];
-const UPCE_NS0_PARITY = ['GGGLLL', 'GGLGLL', 'GGLLGL', 'GGLLLG', 'GLGGLL', 'GLLGGL', 'GLLLGG', 'GLGLGL', 'GLGLLG', 'GLLGLG'];
-
-function decodeUpcE(spec: BarcodeSpec): string {
-  const { sbs } = bwipjs.raw(spec.bcid, spec.text, spec.opts)[0] as Raw1D;
-  // bar,space,bar start guard; 6 digits x (space,bar,space,bar); 6-element end guard.
-  expect(sbs.slice(0, 3)).toEqual([1, 1, 1]);
-  expect(sbs.slice(27)).toEqual([1, 1, 1, 1, 1, 1]);
-  let digits = '';
-  let parity = '';
-  for (let i = 0; i < 6; i++) {
-    const w = sbs.slice(3 + i * 4, 7 + i * 4).join('');
-    const l = UPCE_L.indexOf(w);
-    const g = UPCE_G.indexOf(w);
-    expect(l >= 0 || g >= 0).toBe(true);
-    digits += l >= 0 ? l : g;
-    parity += l >= 0 ? 'L' : 'G';
-  }
-  const flip = (p: string) => p.replace(/[LG]/g, (c) => (c === 'L' ? 'G' : 'L'));
-  for (let check = 0; check < 10; check++) {
-    if (UPCE_NS0_PARITY[check] === parity) return `0${digits}${check}`;
-    if (flip(UPCE_NS0_PARITY[check]) === parity) return `1${digits}${check}`;
-  }
-  throw new Error(`no UPC-E parity match for ${parity}`);
-}
+installUpcEFix(zxing);
 
 function decode(spec: BarcodeSpec, zxingFormat: BarcodeFormat): { text: string; format: string } {
-  if (spec.bcid === 'upce') return { text: decodeUpcE(spec), format: 'upc_e' };
-  const { lum, w, h } = rasterize(spec);
-  const bitmap = new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(lum, w, h)));
+  const raster = rasterize(spec.bcid, spec.text, spec.opts);
+  const { w, h } = raster;
+  const bitmap = toBitmap(raster);
   const hints = new Map<DecodeHintType, unknown>([
     [DecodeHintType.POSSIBLE_FORMATS, [zxingFormat]],
     [DecodeHintType.TRY_HARDER, true]
