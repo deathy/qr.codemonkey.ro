@@ -76,10 +76,14 @@ const CODABAR_DATA = /^[0-9\-$:/.+]+$/;
 const CODABAR_FULL = /^[A-DTN*E][0-9\-$:/.+]+[A-DTN*E]$/i;
 const CODABAR_STARTSTOP: Record<string, string> = { T: 'A', N: 'B', '*': 'C', E: 'D' };
 
-/** Human-readable line under 1D symbols, only when it can be shown faithfully. */
-function hrText(text: string, maxLen = 48): Record<string, string | boolean> {
+/**
+ * Human-readable line under 1D symbols, only when it can be shown faithfully.
+ * BWIPP sets it a fraction of a module under the bars; move it down one more
+ * so it doesn't read as touching them. (EAN/UPC keep their standard layout.)
+ */
+function hrText(text: string, maxLen = 48): Record<string, string | number | boolean> {
   return PRINTABLE_ASCII.test(text) && text.length <= maxLen
-    ? { includetext: true, textxalign: 'center' }
+    ? { includetext: true, textxalign: 'center', textyoffset: -1 }
     : {};
 }
 

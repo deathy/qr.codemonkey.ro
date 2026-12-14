@@ -37,6 +37,8 @@ Phased, so the app is useful early and stays focused. Checkboxes track the MVP.
 - [x] Boarding-pass (IATA BCBP) decode into a readable itinerary (part of the above)
 - [x] Re-render any history entry as an image in its scanned symbology; PNG / SVG
       download + share sheet (see D17)
+- [x] Full-screen "show to scanner" view: auto-rotates wide codes, whole-pixel
+      modules, wake lock (see D17)
 - [ ] Search / filter history (by text, format, date)
 - [ ] Pinch-to-zoom in the viewport (tap-to-focus, sound, haptics already done)
 - [ ] Storage usage indicator + prune controls

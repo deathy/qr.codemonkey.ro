@@ -53,16 +53,18 @@ export interface RenderedSvg {
  * Render to SVG. Dark modules on a white background with the quiet zone
  * included, so the result scans as-is on any backdrop (a transparent image on
  * a dark viewer would not). `scale` multiplies the drawing units: integer
- * scales keep every module on whole pixels. Throws bwip-js's error if the
+ * scales keep every module on whole pixels; `rotate: 'R'` turns the symbol 90°
+ * clockwise (width and height swap). Throws bwip-js's error if the
  * encoder rejects the data (e.g. a bad EAN check digit).
  */
-export function renderSvg(spec: BarcodeSpec, scale = 1): RenderedSvg {
+export function renderSvg(spec: BarcodeSpec, scale = 1, rotate: 'N' | 'R' = 'N'): RenderedSvg {
   const raw = ENCODERS[spec.bcid](
     {
       bcid: spec.bcid,
       text: spec.text,
       ...spec.opts,
       scale,
+      rotate,
       padding: spec.padding,
       backgroundcolor: 'FFFFFF'
     },

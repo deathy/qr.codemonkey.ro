@@ -260,5 +260,18 @@ features, not incidentals.
   build (esm vs cjs) than the one decoding. Tested in `zxing-setup.test.ts` with
   every expansion rule and both number systems. 2/5-digit add-ons aren't ported (we
   don't read them). Drop the patch once upstream fixes UPC-E.
+- **Full-screen "show to scanner" view** (tap the preview, or **Full screen**): the code
+  alone on white. On a phone the inline preview is width-limited — a boarding-pass
+  PDF417 (137×33 modules) gets ~2.5 CSS px per module — so wide codes (PDF417, 1D) are
+  **turned 90°** when that's ≥ 20% bigger, which roughly doubles the module size; square
+  codes stay upright. Sizing picks a **whole number of device pixels per module**
+  (`src/lib/fit.ts`, unit-tested), and bwip-js draws the turned SVG itself (`rotate: 'R'`)
+  **at that device scale**, shown 1:1 — no CSS rotation or stretching, so bars never come
+  out uneven from resampling. (Drawing at scale 1 and enlarging was tried first: bwip-js
+  lays out the human-readable digits per scale, and at scale 1 they overlapped the bars.)
+  Text under non-EAN/UPC 1D codes also gets one extra module of space (`textyoffset: -1`). Uses the
+  Fullscreen API (hides browser chrome; leaving it closes the view) and a **screen wake
+  lock**. Web pages can't raise brightness, so the view says to. Saved PNG/SVG files stay
+  upright. Scanners read PDF417/QR at any angle, so rotation costs nothing at a gate.
 - **Also fixed:** ZXing reports `pdf_417` while the native API says `pdf417`;
   `normalizeFormat` maps both, so the label shows "PDF417" either way.

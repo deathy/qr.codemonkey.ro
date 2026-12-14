@@ -407,6 +407,31 @@ button.active {
   max-height: 320px;
   height: auto;
 }
+.code-image-frame img {
+  cursor: zoom-in;
+}
+/* Full-screen "show to scanner" view: white, nothing else on it. */
+.code-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #fff;
+  cursor: zoom-out;
+}
+.code-fullscreen img {
+  position: absolute;
+  display: block;
+}
+.code-fullscreen-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  margin: 0;
+  text-align: center;
+  font-size: 0.8rem;
+  color: #64748b;
+}
 .code-image-hint {
   margin: 0;
   font-size: 0.75rem;

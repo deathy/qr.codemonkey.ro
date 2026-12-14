@@ -38,7 +38,8 @@ it doesn't need.
 - **Export everything to JSON** (images inlined as data URLs; self-contained).
 - **Re-create any scanned code as an image** — same symbology it was scanned as (QR,
   Aztec, Data Matrix, PDF417, EAN/UPC, Code 128/39/93, Codabar, ITF); save as PNG or
-  SVG, or share. Rendered on-device, nothing uploaded.
+  SVG, or share. Rendered on-device, nothing uploaded. A **full-screen view** shows
+  it big enough for a gate or till scanner, turning wide codes (boarding passes) sideways.
 
 ## How it scans
 
