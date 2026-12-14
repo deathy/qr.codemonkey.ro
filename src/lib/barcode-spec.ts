@@ -39,6 +39,8 @@ export interface BarcodeSpec {
   padding: number;
   /** Linear (1D) symbol: drives sizing and the human-readable text line. */
   linear: boolean;
+  /** Mark drawn over the centre of the symbol (Swiss QR-bill cross). */
+  overlay?: 'swiss-cross';
 }
 
 export type SpecResult = { ok: true; spec: BarcodeSpec } | { ok: false; reason: string };
@@ -64,6 +66,9 @@ const QZ_QR = 4; // ISO/IEC 18004 minimum
 const QZ_MATRIX = 2; // Data Matrix / Aztec need 1 / 0; a little extra helps phones
 const QZ_PDF417 = 2; // ISO/IEC 15438 minimum
 const QZ_LINEAR = 10; // 1D symbologies: 10X is the common minimum
+
+// Swiss QR-bill payloads start with the "SPC" header line (LF or CR LF).
+const SWISS_QR_BILL = /^SPC\r?\n/;
 
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 const ASCII = /^[\x00-\x7f]*$/;
@@ -106,8 +111,16 @@ export function barcodeSpec(format: string, code: string): SpecResult {
   const f = normalizeFormat(format);
 
   switch (f) {
-    case 'qr_code':
-      return matrix('qrcode', code, QZ_QR);
+    case 'qr_code': {
+      const r = matrix('qrcode', code, QZ_QR);
+      // A QR-bill's code carries the Swiss cross in its centre, at the error
+      // correction level M the standard mandates (the cross is read as damage).
+      if (r.ok && SWISS_QR_BILL.test(code)) {
+        r.spec.opts = { eclevel: 'M' };
+        r.spec.overlay = 'swiss-cross';
+      }
+      return r;
+    }
     case 'aztec':
       return matrix('azteccode', code, QZ_MATRIX);
     case 'data_matrix':

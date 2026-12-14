@@ -76,11 +76,63 @@ export function renderSvg(spec: BarcodeSpec, scale = 1, rotate: 'N' | 'R' = 'N')
   const height = Number(m[2]);
   // Give the file an intrinsic size (bwip-js emits only a viewBox) and ask
   // renderers not to anti-alias module edges.
-  const svg = raw.replace(
+  let svg = raw.replace(
     '<svg ',
     `<svg width="${width}" height="${height}" shape-rendering="crispEdges" `
   );
+  if (spec.overlay === 'swiss-cross') {
+    const box = symbolBounds(raw);
+    const rects = swissCross(box.x, box.y, Math.max(box.w, box.h))
+      .map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${r.fill}" />`)
+      .join('');
+    svg = svg.replace('</svg>', `${rects}</svg>`);
+  }
   return { svg, width, height };
+}
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  fill: '#FFFFFF' | '#000000';
+}
+
+/**
+ * The Swiss cross of a QR-bill, for a symbol at (x, y) whose side (without
+ * quiet zone) is `size`. Swiss Payment Standards: the code is 46 mm and the
+ * cross 7 mm, i.e. a 7 mm white square, a 6 mm black square and a white cross
+ * whose bars are 7/6 mm wide and 35/9 mm long (each arm 1/6 longer than wide).
+ * Rects are listed in paint order.
+ */
+export function swissCross(x: number, y: number, size: number): Rect[] {
+  const mm = size / 46;
+  const cx = x + size / 2;
+  const cy = y + size / 2;
+  const square = (side: number, fill: Rect['fill']): Rect => ({
+    x: cx - side / 2, y: cy - side / 2, w: side, h: side, fill
+  });
+  const bar = (w: number, h: number): Rect => ({
+    x: cx - w / 2, y: cy - h / 2, w, h, fill: '#FFFFFF'
+  });
+  const thick = (7 / 6) * mm;
+  const long = (35 / 9) * mm;
+  return [square(7 * mm, '#FFFFFF'), square(6 * mm, '#000000'), bar(long, thick), bar(thick, long)];
+}
+
+/** Bounding box of the dark modules in bwip-js's SVG (its path uses absolute M/L only). */
+function symbolBounds(svg: string): { x: number; y: number; w: number; h: number } {
+  const d = svg.match(/<path d="([^"]*)"/)?.[1];
+  const nums = d?.match(/-?\d+(?:\.\d+)?/g)?.map(Number);
+  if (!nums || nums.length < 2) throw new Error('Unexpected SVG output');
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let i = 0; i + 1 < nums.length; i += 2) {
+    minX = Math.min(minX, nums[i]);
+    maxX = Math.max(maxX, nums[i]);
+    minY = Math.min(minY, nums[i + 1]);
+    maxY = Math.max(maxY, nums[i + 1]);
+  }
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
 /** Longest side we aim for in exported PNGs, and the hard cap. */
