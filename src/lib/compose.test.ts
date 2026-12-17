@@ -42,6 +42,13 @@ describe('compose: Wi-Fi', () => {
     expect(qrRoundTrip(text)).toBe(text);
   });
 
+  it('WPA3-only networks use T:SAE, and Edit copy keeps it', () => {
+    const text = built('wifi', { ssid: 'Home', security: 'SAE', password: 'secret' });
+    expect(text).toBe('WIFI:T:SAE;S:Home;P:secret;;');
+    expect(parsePayload(text)).toMatchObject({ kind: 'wifi', security: 'SAE', password: 'secret' });
+    expect(prefillFor(text)).toMatchObject({ kind: 'wifi', fields: { security: 'SAE' } });
+  });
+
   it('open and hidden networks', () => {
     const text = built('wifi', { ssid: 'Lobby', security: 'nopass', password: 'ignored', hidden: true });
     expect(text).toBe('WIFI:T:nopass;S:Lobby;H:true;;');
@@ -73,19 +80,28 @@ describe('compose: contact', () => {
       last: 'Popescu',
       org: 'Exemplu SRL',
       title: 'Engineer',
-      phone: '+40 712 345 678',
-      email: 'ana@example.com',
+      phones: [
+        { number: '+40 712 345 678', type: 'mobile' },
+        { number: '+40 21 123 4567', type: 'work' }
+      ],
+      emails: [{ address: 'ana@example.com', type: 'work' }],
+      note: 'Met at the fair; ask about v2',
       url: 'https://example.com',
       address: 'Str. Exemplu 1, București'
     });
     expect(text.split('\r\n').slice(0, 4)).toEqual(['BEGIN:VCARD', 'VERSION:3.0', 'N:Popescu;Ana;;;', 'FN:Ana Popescu']);
+    expect(text).toContain('\r\nTEL;TYPE=CELL:+40 712 345 678\r\nTEL;TYPE=WORK:+40 21 123 4567\r\n');
+    expect(text).toContain('\r\nEMAIL;TYPE=WORK:ana@example.com\r\n');
     expect(parsePayload(text)).toMatchObject({
       kind: 'contact',
       name: 'Ana Popescu',
       org: 'Exemplu SRL',
       title: 'Engineer',
-      phones: ['+40 712 345 678'],
+      phones: ['+40 712 345 678', '+40 21 123 4567'],
+      phoneTypes: ['mobile', 'work'],
       emails: ['ana@example.com'],
+      emailTypes: ['work'],
+      note: 'Met at the fair; ask about v2',
       url: 'https://example.com',
       address: 'Str. Exemplu 1, București'
     });
@@ -97,9 +113,65 @@ describe('compose: contact', () => {
   });
 
   it('validates', () => {
-    expect(reason('contact', { phone: '123' })).toMatch(/name/);
-    expect(reason('contact', { first: 'A', phone: 'call me' })).toMatch(/phone/);
-    expect(reason('contact', { first: 'A', email: 'nope' })).toMatch(/email/);
+    expect(reason('contact', { phones: [{ number: '123', type: '' }] })).toMatch(/name/);
+    expect(reason('contact', { first: 'A', phones: [{ number: 'call me', type: '' }] })).toMatch(/phone/);
+    expect(reason('contact', { first: 'A', emails: [{ address: 'nope', type: '' }] })).toMatch(/email/);
+    // Empty rows are skipped.
+    expect(built('contact', { first: 'A', phones: [{ number: '', type: 'mobile' }] })).not.toContain('TEL');
+  });
+});
+
+describe('contacts: types, notes and Edit copy', () => {
+  const card = (...lines: string[]) => ['BEGIN:VCARD', 'VERSION:3.0', ...lines, 'END:VCARD'].join('\r\n');
+
+  it('reads phone and email types in their vCard spellings', () => {
+    const p = parsePayload(
+      card('FN:A', 'TEL;TYPE=CELL,VOICE:1', 'TEL;type=work;type=pref:2', 'TEL;HOME:3', 'TEL:4', 'TEL;TYPE=WORK,CELL:5', 'EMAIL;TYPE=INTERNET,HOME:a@b.co', 'NOTE:Hi\\, there')
+    );
+    expect(p).toMatchObject({
+      phoneTypes: ['mobile', 'work', 'home', '', 'mobile'],
+      emailTypes: ['home'],
+      note: 'Hi, there'
+    });
+  });
+
+  it('opens a plain vCard in the form, types and note included', () => {
+    const code = card(
+      'N:Popescu;Ana;;;',
+      'FN:Ana Popescu',
+      'ORG:Exemplu SRL',
+      'TEL;TYPE=CELL:+40712345678',
+      'TEL;TYPE=WORK:+40211234567',
+      'EMAIL:ana@example.com',
+      'ADR:;;Str. Exemplu 1\\, București;;;;',
+      'NOTE:VIP'
+    );
+    expect(prefillFor(code)).toEqual({
+      kind: 'contact',
+      fields: {
+        first: 'Ana',
+        last: 'Popescu',
+        org: 'Exemplu SRL',
+        title: '',
+        phones: [
+          { number: '+40712345678', type: 'mobile' },
+          { number: '+40211234567', type: 'work' }
+        ],
+        emails: [{ address: 'ana@example.com', type: '' }],
+        url: '',
+        address: 'Str. Exemplu 1, București',
+        note: 'VIP'
+      }
+    });
+  });
+
+  it('keeps cards the form would change as text', () => {
+    const asText = (code: string) => expect(prefillFor(code)).toEqual({ kind: 'text', fields: { text: code } });
+    asText(card('N:Popescu;Ana;Maria;;', 'FN:Ana Maria Popescu')); // middle name
+    asText(card('N:Popescu;Ana;;;', 'FN:Dr. Ana Popescu')); // FN differs from what the form rebuilds
+    asText(card('N:Popescu;Ana;;;', 'FN:Ana Popescu', 'ADR:;;Str. Exemplu 1;București;;010101;RO')); // structured address
+    asText(card('N:Popescu;Ana;;;', 'FN:Ana Popescu', 'ORG:Exemplu SRL;Sales')); // org unit
+    asText(card('N:Popescu;Ana;;;', 'FN:Ana Popescu', 'NOTE;CHARSET=UTF-8:x')); // parameters on a single-value field
   });
 });
 
@@ -127,6 +199,71 @@ describe('compose: email, phone, SMS', () => {
     expect(text).toBe('SMSTO:+40712345678:Code: 1234');
     expect(parsePayload(text)).toMatchObject({ kind: 'sms', number: '+40712345678', message: 'Code: 1234' });
     expect(built('sms', { number: '112' })).toBe('SMSTO:112');
+  });
+});
+
+describe('compose: chat links', () => {
+  it('WhatsApp: wa.me with the number in digits and an encoded message', () => {
+    const text = built('chat', { app: 'whatsapp', target: '+40 712 345 678', message: 'Hi! Table for 2?' });
+    expect(text).toBe('https://wa.me/40712345678?text=Hi!%20Table%20for%202%3F');
+    expect(parsePayload(text)).toMatchObject({
+      kind: 'chat',
+      app: 'whatsapp',
+      target: '+40712345678',
+      message: 'Hi! Table for 2?'
+    });
+    expect(built('chat', { app: 'whatsapp', target: '0040712345678' })).toBe('https://wa.me/40712345678');
+  });
+
+  it('Telegram: username or phone', () => {
+    expect(built('chat', { app: 'telegram', target: '@example_shop', message: 'hello' })).toBe(
+      'https://t.me/example_shop?text=hello'
+    );
+    expect(parsePayload('https://t.me/example_shop?text=hello')).toMatchObject({
+      kind: 'chat',
+      app: 'telegram',
+      target: '@example_shop',
+      message: 'hello'
+    });
+    expect(built('chat', { app: 'telegram', target: '+40712345678' })).toBe('https://t.me/+40712345678');
+    expect(parsePayload('https://t.me/+40712345678')).toMatchObject({ app: 'telegram', target: '+40712345678' });
+  });
+
+  it('Signal: phone only, no message', () => {
+    const text = built('chat', { app: 'signal', target: '+40712345678', message: 'ignored' });
+    expect(text).toBe('https://signal.me/#p/+40712345678');
+    expect(parsePayload(text)).toMatchObject({ kind: 'chat', app: 'signal', target: '+40712345678' });
+  });
+
+  it('needs international numbers and real usernames', () => {
+    expect(reason('chat', { app: 'whatsapp', target: '0712 345 678' })).toMatch(/international/);
+    expect(reason('chat', { app: 'telegram', target: '@ab' })).toMatch(/5-32/);
+    expect(reason('chat', { app: 'whatsapp' })).toBe('Enter the phone number');
+  });
+
+  it('other links on those hosts stay plain links', () => {
+    for (const url of [
+      'https://wa.me/message/ABCDEF123',
+      'https://t.me/joinchat/AAAA',
+      'https://t.me/+AbCdEfGhIj', // invite link, not a phone number
+      'https://t.me/example_channel/42',
+      'https://signal.me/#eu/abcdef'
+    ]) {
+      expect(parsePayload(url).kind, url).toBe('url');
+    }
+    expect(parsePayload('https://api.whatsapp.com/send?phone=40712345678&text=hi')).toMatchObject({
+      kind: 'chat',
+      app: 'whatsapp',
+      target: '+40712345678',
+      message: 'hi'
+    });
+  });
+
+  it('Edit copy opens chat links in the form', () => {
+    expect(prefillFor('https://wa.me/40712345678?text=hi')).toEqual({
+      kind: 'chat',
+      fields: { app: 'whatsapp', target: '+40712345678', message: 'hi' }
+    });
   });
 });
 
@@ -216,11 +353,56 @@ describe('prefillFor (Edit copy)', () => {
 
   it('falls back to exact text when the form would lose or change something', () => {
     const text = (code: string) => expect(prefillFor(code)).toEqual({ kind: 'text', fields: { text: code } });
-    text('WIFI:T:SAE;S:Home;P:secret;;'); // WPA3-only type the form doesn't offer
+    text('WIFI:T:WPA2-EAP;S:Corp;P:secret;;'); // enterprise Wi-Fi: no form for it
     text('mailto:a@example.com?cc=b@example.com'); // cc has no field
     text('tel:+40 712 345 678'); // the form would drop the spaces
-    text('BEGIN:VCARD\r\nVERSION:3.0\r\nFN:A\r\nNOTE:x\r\nEND:VCARD'); // contacts: always text
+    text('BEGIN:VCARD\r\nVERSION:3.0\r\nN:B;A;;;\r\nFN:A B\r\nBDAY:19900101\r\nEND:VCARD'); // a property the form lacks
+    text('MECARD:N:Popescu,Ana;TEL:+40712345678;;'); // MeCard: kept as is
     text('BEGIN:VEVENT\r\nSUMMARY:x\r\nDTSTART:20270305\r\nEND:VEVENT'); // events: always text
     text('just some text');
+  });
+});
+
+describe('compose: 2FA setup', () => {
+  const SECRET = 'JBSWY3DPEHPK3PXP'; // the well-known example secret
+
+  it('builds an otpauth URI that parses back, leaving defaults out', () => {
+    const text = built('otp', { issuer: 'Example Co', account: 'alice@example.com', secret: 'jbsw y3dp ehpk 3pxp' });
+    expect(text).toBe(`otpauth://totp/Example%20Co:alice%40example.com?secret=${SECRET}&issuer=Example%20Co`);
+    expect(parsePayload(text)).toMatchObject({
+      kind: 'otp',
+      otpType: 'totp',
+      issuer: 'Example Co',
+      account: 'alice@example.com',
+      secret: SECRET
+    });
+  });
+
+  it('non-default options and HOTP', () => {
+    expect(
+      built('otp', { account: 'bob', secret: SECRET, algorithm: 'SHA256', digits: '8', period: '60' })
+    ).toBe(`otpauth://totp/bob?secret=${SECRET}&algorithm=SHA256&digits=8&period=60`);
+    const hotp = built('otp', { account: 'bob', secret: SECRET, type: 'hotp', counter: '7' });
+    expect(hotp).toBe(`otpauth://hotp/bob?secret=${SECRET}&counter=7`);
+    expect(parsePayload(hotp)).toMatchObject({ otpType: 'hotp', counter: '7' });
+  });
+
+  it('validates', () => {
+    expect(reason('otp', { secret: SECRET })).toMatch(/account/);
+    expect(reason('otp', { account: 'a' })).toBe('Enter the secret key');
+    expect(reason('otp', { account: 'a', secret: 'JBSWY3DPEHPK3PX1' })).toMatch(/base32/);
+    expect(reason('otp', { account: 'a', secret: 'JBSWY3DP' })).toMatch(/too short/);
+    expect(reason('otp', { issuer: 'A:B', account: 'a', secret: SECRET })).toMatch(/":"/);
+  });
+
+  it('Edit copy opens 2FA codes in the form, defaults spelled out or not', () => {
+    const explicit = `otpauth://totp/Example:alice@example.com?secret=${SECRET}&issuer=Example&algorithm=SHA1&digits=6&period=30`;
+    expect(prefillFor(explicit)).toMatchObject({
+      kind: 'otp',
+      fields: { issuer: 'Example', account: 'alice@example.com', secret: SECRET, digits: '6', period: '30' }
+    });
+    // An unusual algorithm the form doesn't offer stays text.
+    const md5 = `otpauth://totp/a?secret=${SECRET}&algorithm=MD5`;
+    expect(prefillFor(md5)).toEqual({ kind: 'text', fields: { text: md5 } });
   });
 });

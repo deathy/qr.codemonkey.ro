@@ -6,13 +6,16 @@ import { withCheckDigit } from '../lib/check-digit';
 import {
   compose,
   prefillFor,
-  hasContentForms,
+  kindsFor,
   COMPOSE_KINDS,
   EMPTY_FIELDS,
   type ComposeFields,
-  type ComposeKind
+  type ComposeKind,
+  type EmailType,
+  type PhoneType
 } from '../lib/compose';
 import { formatLabel } from '../lib/content';
+import { gs1Prefix } from '../lib/gs1';
 import { CodeImage } from './CodeImage';
 
 // "New code": type in a code by hand (or edit a copy of an existing entry),
@@ -79,6 +82,12 @@ type Evaluated =
 function evaluate(format: string, kind: ComposeKind, fields: ComposeFields): Evaluated {
   const built = compose(kind, fields[kind]);
   if (!built.ok) return built;
+  if (kind === 'gs1') {
+    // Stored with the format's symbology identifier, so the entry says it is GS1.
+    const code = gs1Prefix(format) + built.text;
+    const spec = barcodeSpec(format, code);
+    return spec.ok ? { ok: true, format, code, spec: spec.spec } : spec;
+  }
   // Digit-only symbologies: spaces are only ever grouping ("5 901234 123457").
   const data = DIGITS_ONLY.has(format) ? built.text.replace(/\s+/g, '') : built.text;
   const cd = withCheckDigit(format, data);
@@ -93,7 +102,7 @@ function initialState(initial?: NewCodeInit): { format: string; kind: ComposeKin
   if (!initial) return { format: 'qr_code', kind: 'text', fields: EMPTY_FIELDS };
   const f = normalizeFormat(initial.format);
   const format = (RENDERABLE_FORMATS as readonly string[]).includes(f) ? f : 'qr_code';
-  const pre = hasContentForms(format) ? prefillFor(initial.code) : { kind: 'text' as const, fields: { text: initial.code } };
+  const pre = prefillFor(initial.code, format);
   return { format, kind: pre.kind, fields: { ...EMPTY_FIELDS, [pre.kind]: pre.fields } };
 }
 
@@ -139,6 +148,45 @@ function Input({ label, value, onValue, type = 'text', inputMode, placeholder, m
   );
 }
 
+/** One entry of a repeatable list (phones, emails): input plus a remove button. */
+function ListInput({
+  label,
+  type,
+  value,
+  onValue,
+  onRemove,
+  ariaLabel
+}: {
+  label: string;
+  type: 'tel' | 'email';
+  value: string;
+  onValue: (v: string) => void;
+  onRemove?: () => void;
+  /** Name for screen readers (rows after the first have no visible label). */
+  ariaLabel: string;
+}) {
+  return (
+    <Row label={label}>
+      <span class="compose-list-input">
+        <input
+          type={type as 'text'}
+          value={value}
+          aria-label={ariaLabel}
+          autocomplete="off"
+          spellcheck={false}
+          autocapitalize="off"
+          onInput={(ev) => onValue((ev.target as HTMLInputElement).value)}
+        />
+        {onRemove && (
+          <button class="compose-remove" title="Remove" aria-label={`Remove ${ariaLabel}`} onClick={(ev) => { ev.preventDefault(); onRemove(); }}>
+            ×
+          </button>
+        )}
+      </span>
+    </Row>
+  );
+}
+
 export function NewCode({ initial, onSave, onClose }: Props) {
   const [state] = useState(() => initialState(initial));
   const [format, setFormat] = useState(state.format);
@@ -151,8 +199,9 @@ export function NewCode({ initial, onSave, onClose }: Props) {
 
   // `kind` is remembered across format changes: leaving QR Code shows the plain
   // data field, and coming back restores the form as it was.
-  const forms = hasContentForms(format);
-  const activeKind: ComposeKind = forms ? kind : 'text';
+  const kinds = kindsFor(format);
+  const forms = kinds.length > 1;
+  const activeKind: ComposeKind = kinds.includes(kind) ? kind : 'text';
   const current = useMemo(() => evaluate(format, activeKind, fields), [format, activeKind, fields]);
   const [shown, setShown] = useState<Evaluated>(current);
   useEffect(() => {
@@ -188,7 +237,7 @@ export function NewCode({ initial, onSave, onClose }: Props) {
     // Switching a filled-in form to Text shows (and lets you edit) its raw text.
     if (next === 'text' && kind !== 'text') {
       const built = compose(kind, fields[kind]);
-      if (built.ok) patch('text', { text: built.text });
+      if (built.ok) patch('text', { text: (kind === 'gs1' ? gs1Prefix(format) : '') + built.text });
     }
     setKind(next);
   }
@@ -235,8 +284,8 @@ export function NewCode({ initial, onSave, onClose }: Props) {
 
       {forms && (
         <Row label="Content">
-          <select value={kind} onChange={(ev) => changeKind((ev.target as HTMLSelectElement).value as ComposeKind)}>
-            {COMPOSE_KINDS.map((k) => (
+          <select value={activeKind} onChange={(ev) => changeKind((ev.target as HTMLSelectElement).value as ComposeKind)}>
+            {COMPOSE_KINDS.filter((k) => kinds.includes(k.kind)).map((k) => (
               <option key={k.kind} value={k.kind}>
                 {k.label}
               </option>
@@ -328,7 +377,8 @@ function KindFields({
                 patch('wifi', { security: (ev.target as HTMLSelectElement).value as typeof w.security })
               }
             >
-              <option value="WPA">WPA / WPA2 / WPA3</option>
+              <option value="WPA">WPA / WPA2 (also WPA3 mixed)</option>
+              <option value="SAE">WPA3 only</option>
               <option value="WEP">WEP</option>
               <option value="nopass">None (open network)</option>
             </select>
@@ -355,10 +405,68 @@ function KindFields({
           <Input label="Last name" value={c.last} onValue={(last) => patch('contact', { last })} />
           <Input label="Organisation" value={c.org} onValue={(org) => patch('contact', { org })} />
           <Input label="Job title" value={c.title} onValue={(title) => patch('contact', { title })} />
-          <Input label="Phone" type="tel" value={c.phone} onValue={(phone) => patch('contact', { phone })} />
-          <Input label="Email" type="email" plain value={c.email} onValue={(email) => patch('contact', { email })} />
+          {c.phones.map((p, i) => (
+            <div class="compose-pair compose-list-row" key={`tel${i}`}>
+              <Row label={i ? '' : 'Type'}>
+                <select
+                  aria-label={`Phone ${i + 1} type`}
+                  value={p.type}
+                  onChange={(ev) => {
+                    const type = (ev.target as HTMLSelectElement).value as PhoneType;
+                    patch('contact', { phones: c.phones.map((x, j) => (j === i ? { ...x, type } : x)) });
+                  }}
+                >
+                  <option value="mobile">Mobile</option>
+                  <option value="work">Work</option>
+                  <option value="home">Home</option>
+                  <option value="">Other</option>
+                </select>
+              </Row>
+              <ListInput
+                label={i ? '' : 'Phone'}
+                ariaLabel={`Phone ${i + 1}`}
+                type="tel"
+                value={p.number}
+                onValue={(number) => patch('contact', { phones: c.phones.map((x, j) => (j === i ? { ...x, number } : x)) })}
+                onRemove={c.phones.length > 1 ? () => patch('contact', { phones: c.phones.filter((_, j) => j !== i) }) : undefined}
+              />
+            </div>
+          ))}
+          <button class="link-btn compose-add" onClick={() => patch('contact', { phones: [...c.phones, { number: '', type: 'mobile' }] })}>
+            + Add phone
+          </button>
+          {c.emails.map((e, i) => (
+            <div class="compose-pair compose-list-row" key={`mail${i}`}>
+              <Row label={i ? '' : 'Type'}>
+                <select
+                  aria-label={`Email ${i + 1} type`}
+                  value={e.type}
+                  onChange={(ev) => {
+                    const type = (ev.target as HTMLSelectElement).value as EmailType;
+                    patch('contact', { emails: c.emails.map((x, j) => (j === i ? { ...x, type } : x)) });
+                  }}
+                >
+                  <option value="">—</option>
+                  <option value="work">Work</option>
+                  <option value="home">Home</option>
+                </select>
+              </Row>
+              <ListInput
+                label={i ? '' : 'Email'}
+                ariaLabel={`Email ${i + 1}`}
+                type="email"
+                value={e.address}
+                onValue={(address) => patch('contact', { emails: c.emails.map((x, j) => (j === i ? { ...x, address } : x)) })}
+                onRemove={c.emails.length > 1 ? () => patch('contact', { emails: c.emails.filter((_, j) => j !== i) }) : undefined}
+              />
+            </div>
+          ))}
+          <button class="link-btn compose-add" onClick={() => patch('contact', { emails: [...c.emails, { address: '', type: '' }] })}>
+            + Add email
+          </button>
           <Input label="Website" type="url" plain value={c.url} onValue={(url) => patch('contact', { url })} />
           <Input label="Address" value={c.address} onValue={(address) => patch('contact', { address })} />
+          <Input label="Note" multiline value={c.note} onValue={(note) => patch('contact', { note })} />
         </>
       );
     }
@@ -391,6 +499,36 @@ function KindFields({
         </>
       );
     }
+    case 'chat': {
+      const c = fields.chat;
+      return (
+        <>
+          <Row label="App">
+            <select
+              value={c.app}
+              onChange={(ev) => patch('chat', { app: (ev.target as HTMLSelectElement).value as typeof c.app })}
+            >
+              <option value="whatsapp">WhatsApp</option>
+              <option value="telegram">Telegram</option>
+              <option value="signal">Signal</option>
+            </select>
+          </Row>
+          <Input
+            label={c.app === 'telegram' ? 'Username or phone number' : 'Phone number (with country code)'}
+            type={c.app === 'telegram' ? 'text' : 'tel'}
+            plain
+            placeholder={c.app === 'telegram' ? '@username or +40 712 345 678' : '+40 712 345 678'}
+            value={c.target}
+            onValue={(target) => patch('chat', { target })}
+          />
+          {c.app !== 'signal' ? (
+            <Input label="Message (optional, pre-filled)" multiline value={c.message} onValue={(message) => patch('chat', { message })} />
+          ) : (
+            <p class="compose-help">Signal links open a chat; they can't pre-fill a message.</p>
+          )}
+        </>
+      );
+    }
     case 'geo': {
       const g = fields.geo;
       return (
@@ -409,6 +547,84 @@ function KindFields({
           />
           <Input label="Longitude" inputMode="decimal" plain placeholder="26.1025" value={g.lng} onValue={(lng) => patch('geo', { lng })} />
           <Input label="Place name (optional)" value={g.label} onValue={(label) => patch('geo', { label })} />
+        </>
+      );
+    }
+    case 'gs1': {
+      const g = fields.gs1;
+      const set = (v: Partial<ComposeFields['gs1']>) => patch('gs1', v);
+      return (
+        <>
+          <Input label="GTIN (product number)" inputMode="numeric" plain placeholder="e.g. 09501101530003" value={g.gtin} onValue={(gtin) => set({ gtin })} />
+          <p class="compose-help">The product's EAN/UPC barcode number (8, 12, 13 or 14 digits). For a pallet or carton label, use the SSCC instead or as well.</p>
+          <Input label="Batch / lot (optional)" plain value={g.batch} onValue={(batch) => set({ batch })} />
+          <Input label="Expiry date (optional)" type="date" value={g.expiry} onValue={(expiry) => set({ expiry })} />
+          <Input label="Serial number (optional)" plain value={g.serial} onValue={(serial) => set({ serial })} />
+          <details class="compose-advanced">
+            <summary>More fields</summary>
+            <Input label="Best before (optional)" type="date" value={g.bestBefore} onValue={(bestBefore) => set({ bestBefore })} />
+            <Input label="Production date (optional)" type="date" value={g.production} onValue={(production) => set({ production })} />
+            <Input label="Quantity (optional)" inputMode="numeric" plain value={g.quantity} onValue={(quantity) => set({ quantity })} />
+            <Input label="SSCC, shipping container (optional)" inputMode="numeric" plain placeholder="18 digits" value={g.sscc} onValue={(sscc) => set({ sscc })} />
+          </details>
+        </>
+      );
+    }
+    case 'otp': {
+      const o = fields.otp;
+      const set = (v: Partial<ComposeFields['otp']>) => patch('otp', v);
+      return (
+        <>
+          <p class="compose-msg">
+            Anyone who scans this can generate your login codes. Make it only for your own accounts, and keep it private.
+          </p>
+          <Input label="Service (issuer)" placeholder="e.g. GitHub" value={o.issuer} onValue={(issuer) => set({ issuer })} />
+          <Input label="Account" plain placeholder="e.g. you@example.com" value={o.account} onValue={(account) => set({ account })} />
+          <Input label="Secret key" plain placeholder="JBSW Y3DP EHPK 3PXP" value={o.secret} onValue={(secret) => set({ secret })} />
+          <details class="compose-advanced">
+            <summary>Advanced (only if the service says so)</summary>
+            <Row label="Type">
+              <select value={o.type} onChange={(ev) => set({ type: (ev.target as HTMLSelectElement).value as typeof o.type })}>
+                <option value="totp">Time-based (TOTP, almost all services)</option>
+                <option value="hotp">Counter-based (HOTP)</option>
+              </select>
+            </Row>
+            <Row label="Algorithm">
+              <select value={o.algorithm} onChange={(ev) => set({ algorithm: (ev.target as HTMLSelectElement).value as typeof o.algorithm })}>
+                <option value="SHA1">SHA1 (default)</option>
+                <option value="SHA256">SHA256</option>
+                <option value="SHA512">SHA512</option>
+              </select>
+            </Row>
+            <Row label="Digits">
+              <select value={o.digits} onChange={(ev) => set({ digits: (ev.target as HTMLSelectElement).value as typeof o.digits })}>
+                <option value="6">6 (default)</option>
+                <option value="7">7</option>
+                <option value="8">8</option>
+              </select>
+            </Row>
+            {o.type === 'totp' ? (
+              <Input label="Period in seconds" inputMode="numeric" plain value={o.period} onValue={(period) => set({ period })} />
+            ) : (
+              <Input label="Counter" inputMode="numeric" plain value={o.counter} onValue={(counter) => set({ counter })} />
+            )}
+          </details>
+        </>
+      );
+    }
+    case 'sepa': {
+      const p = fields.sepa;
+      const set = (v: Partial<ComposeFields['sepa']>) => patch('sepa', v);
+      return (
+        <>
+          <Input label="Pay to (name)" value={p.name} onValue={(name) => set({ name })} />
+          <Input label="IBAN" plain placeholder="DE89 3704 0044 0532 0130 00" value={p.iban} onValue={(iban) => set({ iban })} />
+          <Input label="BIC (optional)" plain value={p.bic} onValue={(bic) => set({ bic })} />
+          <Input label="Amount in EUR (optional)" inputMode="decimal" plain placeholder="payer fills in" value={p.amount} onValue={(amount) => set({ amount })} />
+          <Input label="Reference or message (optional)" value={p.reference} onValue={(reference) => set({ reference })} />
+          <p class="compose-help">
+            Banking apps in many euro countries scan this to fill in a transfer. An RF creditor reference is sent as a structured reference; anything else as a message.
+          </p>
         </>
       );
     }

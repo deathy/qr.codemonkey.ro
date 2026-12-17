@@ -40,9 +40,13 @@ Phased, so the app is useful early and stays focused. Checkboxes track the MVP.
 - [x] Full-screen "show to scanner" view: auto-rotates wide codes, whole-pixel
       modules, wake lock (see D17)
 - [x] Manual entries: type in any code (all 13 formats, check digits worked out) with
-      QR forms for Wi-Fi / contact / link / email / phone / SMS / location / event /
-      Swiss QR-bill; saved
+      QR forms for Wi-Fi (incl. WPA3) / contact (several phones & emails) / link / email /
+      phone / SMS / chat (WhatsApp, Telegram, Signal) / location / event / SEPA payment /
+      Swiss QR-bill / 2FA setup, and GS1 product data for Data Matrix & Code 128; saved
       to history like scans, plus **Edit copy** of any entry (see D18)
+- [x] GS1 product data: GS1 DataMatrix / GS1-128 read into named fields, kept when
+      scanning with ZXing, redrawn with their FNC1s (see D19)
+- [ ] Check what the native detector returns for GS1 codes on a real device (D19)
 - [ ] Search / filter history (by text, format, date)
 - [ ] Pinch-to-zoom in the viewport (tap-to-focus, sound, haptics already done)
 - [ ] Storage usage indicator + prune controls
@@ -56,6 +60,7 @@ Phased, so the app is useful early and stays focused. Checkboxes track the MVP.
 - [ ] Open-source the repository publicly
 - [ ] (Maybe) opt-in privacy-respecting analytics via PostHog
 - [ ] (Maybe) decode from a chosen image file, if a real need appears
+- [ ] Batch / sequence labels: N codes with a counter (ASSET-0001…), one printable sheet
 - [ ] Encoder options on New code (QR error-correction level, Data Matrix shape,
       size). Typing in codes shipped as manual entries (D18).
 

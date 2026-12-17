@@ -302,19 +302,40 @@ features, not incidentals.
   what a scan would have stored; a full code with a wrong check digit names the right
   one. UPC-E's is the check digit of its UPC-A expansion. Tests cross-check every
   result against bwip-js, which verifies check digits itself.
-- **Content forms** (`src/lib/compose.ts`), **QR Code only**: Text, Link, Wi-Fi,
-  Contact, Email, Phone, SMS, Location, Event, Swiss QR-bill, each labelled with what
-  scanning it does ("Wi-Fi (joins a network)"). Phone cameras only act on this content
-  in QR codes, and the QR-bill standard requires one, so other formats get a plain data
-  field. The chosen form is remembered: switch away from QR Code and back, and it is
+- **Content forms** (`src/lib/compose.ts`, `kindsFor`). **QR Code**: Text, Link, Wi-Fi,
+  Contact, Email, Phone, SMS, Chat, Location, Event, SEPA payment, Swiss QR-bill, 2FA
+  setup, each labelled with what scanning it does ("Wi-Fi (joins a network)"). Phone
+  cameras only act on this content in QR codes, and the QR-bill standard requires one.
+  **Data Matrix / Code 128**: Text and GS1 product data (D19). Every other format gets
+  a plain data field. The chosen form is remembered: switch format and back, and it is
   restored as it was. Each builds the text that `parse.ts` reads back
   into the same card, and the tests check exactly that round trip (plus a real QR
   encode → ZXing decode for the escaping-heavy ones). Formats chosen for scanner
   compatibility: `WIFI:` with MeCard escaping, vCard 3.0 (N + FN), `mailto:`, `tel:`,
   `SMSTO:number:message`, `geo:lat,lng?q=label`, and a bare `VEVENT` with timed
   events in UTC and all-day events as `VALUE=DATE` with an exclusive end. Boarding
-  passes, SEPA and OTP have no form: building those by hand is rarely useful and easy
-  to get wrong; Text still accepts them.
+  passes have no form (building one by hand is rarely useful); Text accepts anything.
+  Crypto payment URIs are deliberately not offered: they are a common scam vehicle.
+- **More forms** (second round):
+  - **Wi-Fi** also offers WPA3-only (`T:SAE`); "WPA" covers WPA/WPA2 and WPA3 mixed.
+  - **Chat**: WhatsApp (`https://wa.me/<digits>?text=`), Telegram (`t.me/<username>`
+    or `t.me/+<number>`, `?text=`), Signal (`signal.me/#p/+<number>`, no message:
+    Signal links can't carry one). Numbers must be international. Scanned links of
+    these shapes now show a **Chat** card (app, who, message) with "Open in …";
+    channel, post, invite and business short links stay plain links.
+  - **Contact**: any number of phones (mobile / work / home / other) and emails (work /
+    home), plus a note, as vCard `TYPE=` parameters and `NOTE`. Scanning now keeps
+    these too (vCard 3.0 `TYPE=CELL,VOICE`, repeated `type=`, 2.1's bare `;CELL`), and
+    "Save contact" writes them back out.
+  - **SEPA payment** (`src/lib/sepa.ts`, EPC069-12 version 002, UTF-8): name, any IBAN
+    (mod-97), optional BIC, amount in EUR, and a reference: an `RF…` creditor reference
+    goes in the structured line, anything else in the unstructured one (only one is
+    allowed). Trailing empty lines are dropped; the 331-byte limit is enforced.
+  - **2FA setup** (`otpauth://`, Google's Key Uri Format): issuer, account, base32
+    secret (spaces/lower case cleaned, at least 16 characters), and under "Advanced"
+    TOTP/HOTP, algorithm, digits, period/counter. Defaults (SHA1, 6, 30 s) are left
+    out of the URI, as most services do. The form warns that the code grants login
+    codes to whoever scans it.
 - **Swiss QR-bill form** (`src/lib/swiss-qr.ts`, Swiss Implementation Guidelines 2.x):
   CH/LI IBAN (mod-97 checked), structured payee and optional payer address (combined
   "K" addresses are no longer allowed), optional amount (`1'234.50` accepted, stored as
@@ -325,10 +346,47 @@ features, not incidentals.
   creditor reference or none. Bill information and alternative schemes are not offered.
   Tests reproduce the SIX specimen bill line for line and decode it from a real QR.
 - **Edit copy pre-fill:** opens a form only when rebuilding from it parses to exactly
-  the same content (e.g. a `WIFI:T:SAE` or a `mailto:` with `cc` opens as Text); a
-  QR-bill only when the form rebuilds the payload line for line (no bill information,
-  structured addresses, amounts already in `0.00` form);
-  contacts and events always open as Text, since they can carry far more than the
-  form holds. Text keeps the code byte for byte.
+  the same content (e.g. `WIFI:T:WPA2-EAP` or a `mailto:` with `cc` opens as Text;
+  2FA URIs compare with their defaults filled in). Payments (QR-bill, SEPA) only when
+  the form rebuilds the payload line for line. Contacts only for vCards holding nothing
+  the form lacks (no photo, birthday, middle name, structured address, org unit…);
+  MeCards and events always open as Text. GS1 data when every field has a form field
+  (any order). The form must also exist for the entry's format. Text keeps the code
+  byte for byte.
 - **Also fixed:** an all-day event's end (exclusive in iCalendar) is now shown as its
   last day, so a one-day event no longer reads "Mar 5 → Mar 6".
+
+## D19 — GS1 product data (GTIN, batch, expiry, serial…)
+
+- **Problem:** GS1 DataMatrix (medicine packs, parts) and GS1-128 (cartons, pallets)
+  carry fields like "(01) GTIN, (17) expiry, (10) batch", marked by FNC1 characters in
+  the symbol. History showed them as raw digits, ZXing dropped GS1-128's separators
+  entirely (so a batch number ran into the serial after it), and Show code redrew them
+  as plain Data Matrix / Code 128, which GS1 systems reject.
+- **Reading** (`src/lib/gs1.ts`, `readGs1`): accepts what each engine transmits: a
+  symbology identifier (`]C1`, `]d2`, `]Q3`), a leading GS (ZXing's FNC1 in a Data
+  Matrix) and GS (`\x1D`) separators. Values of AIs in GS1's predefined-length table
+  are read by length; all others end at a GS or the end. An AI table names the common
+  AIs (GTIN, SSCC, dates, batch, serial, weights with their decimal digit, GLNs,
+  company-internal 90-99…); an unknown AI makes the text plain again. Text with no GS1
+  marker is read as GS1 only when it starts with an SSCC/GTIN whose check digit is
+  right, so ordinary codes aren't misread (and the card then says the field boundaries
+  are inferred). Shown as a **GS1 product** card: each field by name, dates as
+  YYYY-MM-DD (day 00 = end of month), measures with their decimal point, the
+  `(01)…(17)…` line, and "Copy (01)… text".
+- **Scanning:** the ZXing hints now set `ASSUME_GS1`, which keeps GS1-128's FNC1s (as
+  `]C1` + GS) and changes nothing for Code 128 without FNC1. What the native
+  `BarcodeDetector` returns for GS1 codes is not verified on a device yet; the reader
+  takes every form above.
+- **Drawing:** text that is marked as GS1 (identifier or GS) is drawn with bwip-js's
+  `gs1datamatrix` / `gs1_128` / `gs1qrcode`, from the `(AI)value` syntax; bwip-js also
+  lints the data against GS1's rules (check digits, dates), so invalid data is refused
+  rather than drawn. Unmarked QR text that merely looks like GS1 stays a plain QR code.
+  Values containing parentheses can't be passed through that syntax and are refused.
+- **Form** (Data Matrix and Code 128 only; GS1 recommends Digital Link URLs, not
+  element strings, in QR codes): GTIN (8/12/13/14 digits, padded to 14, check digit
+  verified) and/or SSCC, batch, expiry, serial, and under "More fields" best before,
+  production date and quantity. Fixed-length fields go first so only the variable ones
+  need separators. Stored as the format's symbology identifier + element string
+  (`]d2…` / `]C1…`), i.e. what a GS1-aware scanner transmits, so the entry always says
+  it is GS1. Tests round-trip both formats through bwip-js and ZXing.

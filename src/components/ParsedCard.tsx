@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
-import { type Parsed, toVCard, toICS } from '../lib/parse';
+import { type Parsed, toVCard, toICS, chatAppName } from '../lib/parse';
+import { gs1Display, gs1Label, toAiSyntax } from '../lib/gs1';
 import { downloadText } from '../lib/download';
 
 // Renders the structured fields of a parsed payload (the "body"), and a
@@ -96,17 +97,18 @@ export function ParsedBody({ parsed }: { parsed: Parsed }) {
             <Field label="Org">{[parsed.title, parsed.org].filter(Boolean).join(', ')}</Field>
           )}
           {parsed.phones.map((t, i) => (
-            <Field key={`tel${i}`} label="Phone">
+            <Field key={`tel${i}`} label={parsed.phoneTypes?.[i] ? `Phone (${parsed.phoneTypes[i]})` : 'Phone'}>
               <a href={`tel:${t}`}>{t}</a>
             </Field>
           ))}
           {parsed.emails.map((e, i) => (
-            <Field key={`mail${i}`} label="Email">
+            <Field key={`mail${i}`} label={parsed.emailTypes?.[i] ? `Email (${parsed.emailTypes[i]})` : 'Email'}>
               <a href={`mailto:${e}`}>{e}</a>
             </Field>
           ))}
           {parsed.address && <Field label="Address">{parsed.address}</Field>}
           {parsed.url && <Field label="URL">{parsed.url}</Field>}
+          {parsed.note && <Field label="Note">{parsed.note}</Field>}
         </div>
       );
     case 'geo':
@@ -225,6 +227,30 @@ export function ParsedBody({ parsed }: { parsed: Parsed }) {
           <p class="parsed-warn">Always verify payee and IBAN before paying anyone.</p>
         </div>
       );
+    case 'gs1':
+      return (
+        <div class="parsed">
+          {parsed.elements.map((e, i) => (
+            <Field key={`${e.ai}-${i}`} label={gs1Label(e.ai)}>
+              {gs1Display(e)}
+            </Field>
+          ))}
+          <div class="entry-code">{toAiSyntax(parsed.elements)}</div>
+          {!parsed.marked && parsed.elements.length > 1 && (
+            <p class="parsed-warn">
+              This scan didn't mark the code as GS1, so field boundaries are inferred and may be off.
+            </p>
+          )}
+        </div>
+      );
+    case 'chat':
+      return (
+        <div class="parsed">
+          <Field label="App">{chatAppName(parsed.app)}</Field>
+          <Field label="Chat with">{parsed.target}</Field>
+          {parsed.message && <Field label="Message">{parsed.message}</Field>}
+        </div>
+      );
     case 'otp':
       return (
         <div class="parsed">
@@ -279,6 +305,12 @@ export function ParsedActions({ parsed }: { parsed: Parsed }) {
           Compose email
         </a>
       );
+    case 'chat':
+      return (
+        <a class="btn" href={parsed.raw} target="_blank" rel="noopener noreferrer">
+          Open in {chatAppName(parsed.app)} ↗
+        </a>
+      );
     case 'phone':
       return (
         <a class="btn" href={`tel:${parsed.number}`}>
@@ -308,6 +340,8 @@ export function ParsedActions({ parsed }: { parsed: Parsed }) {
           Add to calendar
         </button>
       );
+    case 'gs1':
+      return <CopyButton label="Copy (01)… text" value={toAiSyntax(parsed.elements)} />;
     case 'sepa':
       return parsed.iban ? <CopyButton label="Copy IBAN" value={parsed.iban} /> : null;
     case 'swissqr':

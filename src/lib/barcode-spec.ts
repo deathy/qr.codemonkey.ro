@@ -8,6 +8,8 @@
 // version / error-correction level, Data Matrix shape, PDF417 columns etc. are
 // not recoverable from the decoded text, so the encoder picks its defaults.
 
+import { readGs1, toAiSyntax } from './gs1';
+
 /** bwip-js encoder names we use (subset of BWIPP's symbologies). */
 export type Bcid =
   | 'qrcode'
@@ -24,7 +26,10 @@ export type Bcid =
   | 'code93'
   | 'code93ext'
   | 'rationalizedCodabar'
-  | 'interleaved2of5';
+  | 'interleaved2of5'
+  | 'gs1datamatrix'
+  | 'gs1_128'
+  | 'gs1qrcode';
 
 export interface BarcodeSpec {
   bcid: Bcid;
@@ -106,9 +111,32 @@ function fail(reason: string): SpecResult {
   return { ok: false, reason };
 }
 
+/**
+ * GS1 data (see gs1.ts) in a format that carries it: drawn with bwip-js's GS1
+ * encoder, which writes the FNC1 markers and checks the data against GS1's
+ * rules. Only for text that says it is GS1 (symbology identifier or GS
+ * separators): an unmarked QR code whose text merely looks like GS1 data is
+ * drawn as the plain QR it was.
+ */
+function gs1Spec(f: string, code: string): SpecResult | null {
+  if (f !== 'data_matrix' && f !== 'code_128' && f !== 'qr_code') return null;
+  const gs1 = readGs1(code);
+  if (!gs1?.marked) return null;
+  if (gs1.elements.some((e) => /[()]/.test(e.value))) {
+    return fail('GS1 values with parentheses cannot be drawn');
+  }
+  const text = toAiSyntax(gs1.elements);
+  if (f === 'data_matrix') return matrix('gs1datamatrix', text, QZ_MATRIX);
+  if (f === 'qr_code') return matrix('gs1qrcode', text, QZ_QR);
+  // GS1-128 always shows its "(01)…" text line under the bars.
+  return linear('gs1_128', text, { includetext: true, textxalign: 'center', textyoffset: -1 });
+}
+
 export function barcodeSpec(format: string, code: string): SpecResult {
   if (!code) return fail('Empty payload');
   const f = normalizeFormat(format);
+  const gs1 = gs1Spec(f, code);
+  if (gs1) return gs1;
 
   switch (f) {
     case 'qr_code': {

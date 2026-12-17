@@ -6,6 +6,8 @@
 // showing the raw text + copy. Pure functions only here (no DOM, no Date.now)
 // so they're easy to unit-test.
 
+import { readGs1, type Gs1Element } from './gs1';
+
 export interface WifiData {
   kind: 'wifi';
   raw: string;
@@ -22,8 +24,13 @@ export interface ContactData {
   title?: string;
   phones: string[];
   emails: string[];
+  /** Per phone, same order: 'mobile' | 'work' | 'home' | '' (unknown). */
+  phoneTypes?: string[];
+  /** Per email, same order: 'work' | 'home' | ''. */
+  emailTypes?: string[];
   url?: string;
   address?: string;
+  note?: string;
 }
 export interface GeoData {
   kind: 'geo';
@@ -115,6 +122,25 @@ export interface OtpData {
   digits?: string;
   period?: string;
   algorithm?: string;
+  /** HOTP only: the initial counter. */
+  counter?: string;
+}
+export interface Gs1ProductData {
+  kind: 'gs1';
+  raw: string;
+  elements: Gs1Element[];
+  /** False when nothing in the text marked it as GS1 (fields read by the GTIN pattern alone). */
+  marked: boolean;
+}
+
+export type ChatApp = 'whatsapp' | 'telegram' | 'signal';
+export interface ChatData {
+  kind: 'chat';
+  raw: string;
+  app: ChatApp;
+  /** Phone number with a leading +, or a Telegram username with a leading @. */
+  target: string;
+  message?: string;
 }
 export interface UrlData {
   kind: 'url';
@@ -137,6 +163,8 @@ export type Parsed =
   | SepaData
   | SwissQrBillData
   | OtpData
+  | ChatData
+  | Gs1ProductData
   | UrlData
   | TextData;
 
@@ -154,6 +182,8 @@ const KIND_LABELS: Record<ParsedKind, string> = {
   sepa: 'Payment',
   swissqr: 'Swiss QR Bill',
   otp: '2FA / OTP',
+  chat: 'Chat',
+  gs1: 'GS1 product',
   url: 'Link',
   text: 'Text'
 };
@@ -238,6 +268,7 @@ function parseMeCard(raw: string): ContactData {
   let org: string | undefined;
   let url: string | undefined;
   let address: string | undefined;
+  let note: string | undefined;
   for (const token of splitUnescaped(content, ';')) {
     if (!token) continue;
     const idx = token.indexOf(':');
@@ -254,8 +285,25 @@ function parseMeCard(raw: string): ContactData {
     else if (key === 'ORG') org = val;
     else if (key === 'URL') url = val;
     else if (key === 'ADR') address = val;
+    else if (key === 'NOTE') note = val;
   }
-  return { kind: 'contact', raw, name, org, phones, emails, url, address };
+  return { kind: 'contact', raw, name, org, phones, emails, url, address, note };
+}
+
+/**
+ * The kind of a TEL / EMAIL line from its parameters: "TEL;TYPE=CELL,VOICE:",
+ * "TEL;type=work;type=pref:", vCard 2.1's bare "TEL;CELL:". First match in
+ * `wanted` order wins (a work mobile is a mobile); '' when none applies.
+ */
+function vCardType(namePart: string, wanted: string[]): string {
+  const params = namePart
+    .split(';')
+    .slice(1)
+    .flatMap((p) => p.replace(/^TYPE=/i, '').split(','))
+    .map((p) => p.trim().toLowerCase());
+  const names: Record<string, string> = { cell: 'mobile', mobile: 'mobile', work: 'work', home: 'home' };
+  const found = new Set(params.map((p) => names[p]).filter(Boolean));
+  return wanted.find((t) => found.has(t)) ?? '';
 }
 
 function parseVCard(raw: string): ContactData {
@@ -264,6 +312,9 @@ function parseVCard(raw: string): ContactData {
   const lines = unfolded.split(/\r?\n/);
   const phones: string[] = [];
   const emails: string[] = [];
+  const phoneTypes: string[] = [];
+  const emailTypes: string[] = [];
+  let note: string | undefined;
   let fn: string | undefined;
   let n: string | undefined;
   let org: string | undefined;
@@ -280,15 +331,33 @@ function parseVCard(raw: string): ContactData {
     else if (prop === 'N') {
       const [family, given] = value.split(';');
       n = [given, family].filter(Boolean).join(' ').trim() || value;
-    } else if (prop === 'TEL') phones.push(value);
-    else if (prop === 'EMAIL') emails.push(value);
+    } else if (prop === 'TEL') {
+      phones.push(value);
+      phoneTypes.push(vCardType(namePart, ['mobile', 'work', 'home']));
+    } else if (prop === 'EMAIL') {
+      emails.push(value);
+      emailTypes.push(vCardType(namePart, ['work', 'home']));
+    } else if (prop === 'NOTE') note = value;
     else if (prop === 'ORG') org = value.split(';').filter(Boolean).join(', ');
     else if (prop === 'TITLE') title = value;
     else if (prop === 'URL') url = value;
     else if (prop === 'ADR')
       address = value.split(';').filter(Boolean).join(', ') || undefined;
   }
-  return { kind: 'contact', raw, name: fn || n, org, title, phones, emails, url, address };
+  return {
+    kind: 'contact',
+    raw,
+    name: fn || n,
+    org,
+    title,
+    phones,
+    emails,
+    phoneTypes,
+    emailTypes,
+    url,
+    address,
+    note
+  };
 }
 
 /** Parse an iCalendar timestamp: YYYYMMDD or YYYYMMDDTHHMMSS[Z]. */
@@ -416,7 +485,8 @@ function parseOtp(raw: string): OtpData | TextData {
     secret: params.get('secret') || undefined,
     digits: params.get('digits') || undefined,
     period: params.get('period') || undefined,
-    algorithm: params.get('algorithm') || undefined
+    algorithm: params.get('algorithm') || undefined,
+    counter: params.get('counter') || undefined
   };
 }
 
@@ -499,6 +569,57 @@ function parseSwissQrBill(raw: string): SwissQrBillData | TextData {
   };
 }
 
+const CHAT_APP_NAMES: Record<ChatApp, string> = {
+  whatsapp: 'WhatsApp',
+  telegram: 'Telegram',
+  signal: 'Signal'
+};
+
+export function chatAppName(app: ChatApp): string {
+  return CHAT_APP_NAMES[app];
+}
+
+/**
+ * "Click to chat" links: wa.me/<number>, api.whatsapp.com/send?phone=,
+ * t.me/<username or +number>, signal.me/#p/<+number>. Other links on those
+ * hosts (channels, posts, invites, business short links) stay plain links.
+ */
+function parseChat(v: string): ChatData | null {
+  let url: URL;
+  try {
+    url = new URL(v);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  const host = url.hostname.toLowerCase().replace(/^www\./, '');
+  const path = url.pathname.replace(/\/+$/, '');
+  const text = url.searchParams.get('text') || undefined;
+  if (host === 'wa.me') {
+    const m = /^\/(\d{6,15})$/.exec(path);
+    return m ? { kind: 'chat', raw: v, app: 'whatsapp', target: `+${m[1]}`, message: text } : null;
+  }
+  if (host === 'api.whatsapp.com' && path === '/send') {
+    const phone = (url.searchParams.get('phone') || '').replace(/^\+/, '');
+    return /^\d{6,15}$/.test(phone)
+      ? { kind: 'chat', raw: v, app: 'whatsapp', target: `+${phone}`, message: text }
+      : null;
+  }
+  if (host === 't.me' || host === 'telegram.me') {
+    const user = /^\/([A-Za-z][A-Za-z0-9_]{3,31})$/.exec(path);
+    if (user && !/^(joinchat|addstickers|share|proxy|socks|login|iv)$/i.test(user[1])) {
+      return { kind: 'chat', raw: v, app: 'telegram', target: `@${user[1]}`, message: text };
+    }
+    const phone = /^\/\+(\d{6,15})$/.exec(path);
+    return phone ? { kind: 'chat', raw: v, app: 'telegram', target: `+${phone[1]}`, message: text } : null;
+  }
+  if (host === 'signal.me') {
+    const m = /^#p\/\+(\d{6,15})$/.exec(url.hash);
+    return m ? { kind: 'chat', raw: v, app: 'signal', target: `+${m[1]}` } : null;
+  }
+  return null;
+}
+
 function looksLikeBoardingPass(v: string): boolean {
   // IATA BCBP "M" format: 'M', leg count digit, >=60 mandatory chars, and
   // 3-letter from/to airport codes at their fixed offsets.
@@ -548,6 +669,11 @@ export function parsePayload(raw: string): Parsed {
   const v = raw.trim();
   const lower = v.toLowerCase();
   try {
+    // GS1 element strings: symbology identifier, GS separators, or SSCC/GTIN first.
+    if (v.startsWith(']') || v.includes('\x1d') || /^0[0-2]\d{14}/.test(v)) {
+      const gs1 = readGs1(v);
+      if (gs1) return { kind: 'gs1', raw: v, ...gs1 };
+    }
     if (lower.startsWith('wifi:')) return parseWifi(v);
     if (lower.startsWith('begin:vcard')) return parseVCard(v);
     if (lower.startsWith('mecard:')) return parseMeCard(v);
@@ -561,7 +687,7 @@ export function parsePayload(raw: string): Parsed {
     if (v.startsWith('BCD\n') || v.startsWith('BCD\r\n')) return parseSepa(v);
     if (v.startsWith('SPC\n') || v.startsWith('SPC\r\n')) return parseSwissQrBill(v);
     if (looksLikeBoardingPass(v)) return parseBoardingPass(v);
-    if (/^https?:\/\//i.test(v)) return { kind: 'url', raw: v };
+    if (/^https?:\/\//i.test(v)) return parseChat(v) ?? { kind: 'url', raw: v };
     if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return { kind: 'email', raw: v, to: v };
   } catch {
     /* any parser failure falls through to plain text */
@@ -571,15 +697,22 @@ export function parsePayload(raw: string): Parsed {
 
 // ---------- file builders (for "add to contacts/calendar") ----------
 
+/** ";TYPE=CELL" etc. for a phone/email kind; '' when unknown. */
+export function vCardTypeParam(type: string | undefined): string {
+  const map: Record<string, string> = { mobile: 'CELL', work: 'WORK', home: 'HOME' };
+  return type && map[type] ? `;TYPE=${map[type]}` : '';
+}
+
 export function toVCard(c: ContactData): string {
   const lines = ['BEGIN:VCARD', 'VERSION:3.0'];
   if (c.name) lines.push(`FN:${escapeICalText(c.name)}`);
   if (c.org) lines.push(`ORG:${escapeICalText(c.org)}`);
   if (c.title) lines.push(`TITLE:${escapeICalText(c.title)}`);
-  for (const tel of c.phones) lines.push(`TEL:${escapeICalText(tel)}`);
-  for (const email of c.emails) lines.push(`EMAIL:${escapeICalText(email)}`);
+  c.phones.forEach((tel, i) => lines.push(`TEL${vCardTypeParam(c.phoneTypes?.[i])}:${escapeICalText(tel)}`));
+  c.emails.forEach((email, i) => lines.push(`EMAIL${vCardTypeParam(c.emailTypes?.[i])}:${escapeICalText(email)}`));
   if (c.url) lines.push(`URL:${escapeICalText(c.url)}`);
   if (c.address) lines.push(`ADR:;;${escapeICalText(c.address)};;;;`);
+  if (c.note) lines.push(`NOTE:${escapeICalText(c.note)}`);
   lines.push('END:VCARD');
   return lines.join('\r\n') + '\r\n';
 }

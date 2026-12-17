@@ -71,6 +71,11 @@ export function compactIban(iban: string): string {
   return iban.replace(/\s+/g, '').toUpperCase();
 }
 
+/** Any IBAN with a valid ISO 13616 check (country code, check digits, mod 97). */
+export function isValidIban(iban: string): boolean {
+  return /^[A-Z]{2}\d{2}[0-9A-Z]{11,30}$/.test(iban) && mod97(iban.slice(4) + iban.slice(0, 4)) === 1;
+}
+
 /** Valid Swiss / Liechtenstein IBAN (the only accounts a QR-bill may name). */
 export function isSwissIban(iban: string): boolean {
   return /^(CH|LI)\d{2}[0-9A-Z]{17}$/.test(iban) && mod97(iban.slice(4) + iban.slice(0, 4)) === 1;

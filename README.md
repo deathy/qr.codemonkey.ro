@@ -27,7 +27,8 @@ it doesn't need.
   main autofocus rear lens (see [why this matters](docs/DECISIONS.md#d10--camera-selection-prefer-the-main-rear-autofocus-camera)).
 - Scan feedback: vibration + an optional short **sound** + an on-screen toast.
 - Local, timestamped history of every scan; add notes, delete entries.
-- **Understands structured codes** — Wi-Fi, contacts (save as `.vcf`), locations,
+- **Understands structured codes** — Wi-Fi, contacts (save as `.vcf`), chat links,
+  GS1 product data (GTIN, batch, expiry…), locations,
   calendar events (save as `.ics`), email/phone/SMS, boarding passes (IATA BCBP),
   SEPA (EPC) and Swiss QR-bill payments, and 2FA/OTP setup — each shown as a readable
   card with the right action. Sensitive fields (Wi-Fi password, 2FA secret) are masked.
@@ -42,8 +43,10 @@ it doesn't need.
   it big enough for a gate or till scanner, turning wide codes (boarding passes) sideways.
 - **Type in a code by hand** (History → **+ New**) in any of those formats, with a live
   preview: EAN/UPC check digits are worked out for you, and QR codes get forms for
-  Wi-Fi, contacts, links, email, phone, SMS, locations, events and **Swiss QR-bills**
-  (validated IBAN and references, drawn with the Swiss cross). Saved to
+  Wi-Fi, contacts, links, email, phone, SMS, WhatsApp/Telegram/Signal chats, locations,
+  events, 2FA setup, **SEPA payments** and **Swiss QR-bills** (validated IBANs and
+  references; QR-bills drawn with the Swiss cross). Data Matrix and Code 128 get a
+  **GS1 product data** form (GTIN, batch, expiry, serial). Saved to
   history (tagged "Manual") and shown, exported and shared just like scans; **Edit copy**
   re-opens any entry pre-filled.
 

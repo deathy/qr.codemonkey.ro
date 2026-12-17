@@ -301,11 +301,16 @@ button.active {
   color: var(--accent);
 }
 .kind-wifi,
+.kind-chat,
 .kind-geo,
 .kind-contact,
 .kind-calendar {
   background: #14532d;
   color: var(--ok);
+}
+.kind-gs1 {
+  background: #312e81;
+  color: #c7d2fe;
 }
 .kind-sepa,
 .kind-swissqr,
@@ -556,6 +561,36 @@ input[type='datetime-local'] {
 }
 .compose-pair .compose-row {
   min-width: 0;
+}
+.compose-advanced summary {
+  cursor: pointer;
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  padding: 4px 0;
+}
+.compose-advanced > .compose-row {
+  margin-top: 12px;
+}
+/* Repeatable rows (contact phones / emails): type on the left, value + remove. */
+.compose-list-row {
+  grid-template-columns: 1fr 2.4fr;
+}
+.compose-list-input {
+  display: flex;
+  gap: 6px;
+}
+.compose-list-input input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.compose-remove {
+  padding: 4px 10px;
+  color: var(--text-dim);
+}
+.compose-add {
+  align-self: flex-start;
+  margin-top: -6px;
+  font-size: 0.85rem;
 }
 .compose-help {
   margin: -6px 0 0;

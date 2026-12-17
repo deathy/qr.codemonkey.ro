@@ -14,6 +14,9 @@ import {
   drawingSVG,
   ean13,
   ean8,
+  gs1_128,
+  gs1datamatrix,
+  gs1qrcode,
   interleaved2of5,
   pdf417,
   qrcode,
@@ -40,7 +43,10 @@ const ENCODERS: Record<Bcid, Encoder> = {
   code93,
   code93ext,
   rationalizedCodabar,
-  interleaved2of5
+  interleaved2of5,
+  gs1datamatrix,
+  gs1_128,
+  gs1qrcode
 };
 
 export interface RenderedSvg {

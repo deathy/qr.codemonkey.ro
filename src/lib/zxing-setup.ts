@@ -20,7 +20,11 @@ export function zxingHints(lib: Lib): Map<DecodeHintType, unknown> {
         F.EAN_13, F.EAN_8, F.ITF, F.PDF_417, F.QR_CODE, F.UPC_A, F.UPC_E
       ]
     ],
-    [H.TRY_HARDER, true]
+    [H.TRY_HARDER, true],
+    // Keep GS1-128's FNC1 separators (as "]C1…" + GS): without this ZXing drops
+    // them, and GS1 fields after a variable-length one can't be told apart.
+    // Code 128 without FNC1 (ordinary text) is unaffected.
+    [H.ASSUME_GS1, true]
   ]);
 }
 
