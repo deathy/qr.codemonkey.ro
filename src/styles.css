@@ -79,6 +79,12 @@ button.danger,
   color: var(--danger);
   border-color: #7f1d1d;
 }
+button.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+  font-weight: 600;
+}
 button.active {
   color: var(--accent);
 }
@@ -231,6 +237,15 @@ button.active {
   white-space: nowrap;
   flex-shrink: 0;
 }
+.history-count {
+  white-space: nowrap;
+}
+/* Phones: the tab label already shows the count, and the bar needs the room. */
+@media (max-width: 400px) {
+  .history-count {
+    display: none;
+  }
+}
 /* Destructive action: deliberately the smallest, quietest target in the bar,
    set slightly apart so it isn't hit by accident on mobile. */
 .history-bar button.danger {
@@ -301,6 +316,10 @@ button.active {
 }
 .format {
   color: var(--text-dim);
+}
+.manual-tag {
+  color: var(--accent);
+  white-space: nowrap;
 }
 .entry-code {
   font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
@@ -444,6 +463,12 @@ button.active {
 }
 
 input[type='text'],
+input[type='url'],
+input[type='email'],
+input[type='tel'],
+input[type='date'],
+input[type='datetime-local'],
+textarea,
 select {
   font: inherit;
   background: var(--bg);
@@ -451,6 +476,91 @@ select {
   border: 1px solid var(--bg-elev-2);
   border-radius: 10px;
   padding: 8px 10px;
+}
+
+textarea {
+  resize: vertical;
+}
+input[type='date'],
+input[type='datetime-local'] {
+  color-scheme: dark;
+}
+
+/* ---------- new code ---------- */
+.compose {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 24px;
+}
+.compose-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 0;
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  z-index: 1;
+}
+.compose-bar h2 {
+  font-size: 1rem;
+  margin: 0;
+}
+.compose-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.compose-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.compose-label {
+  font-size: 0.78rem;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.compose-row input,
+.compose-row textarea,
+.compose-row select {
+  width: 100%;
+}
+.compose-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+.compose-check input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+.compose-help {
+  margin: -6px 0 0;
+  font-size: 0.78rem;
+  color: var(--text-dim);
+}
+.compose-msg {
+  margin: 0;
+  font-size: 0.85rem;
+  color: #fbbf24;
+}
+.compose-msg.ok {
+  color: var(--ok);
+}
+.compose-msg code {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+}
+.compose-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.compose-actions button {
+  padding: 12px 18px;
 }
 
 /* ---------- settings ---------- */

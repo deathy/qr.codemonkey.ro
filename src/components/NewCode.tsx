@@ -1,0 +1,434 @@
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import type { ScanEntry } from '../lib/types';
+import { barcodeSpec, normalizeFormat, RENDERABLE_FORMATS, type BarcodeSpec } from '../lib/barcode-spec';
+import { withCheckDigit } from '../lib/check-digit';
+import {
+  compose,
+  prefillFor,
+  COMPOSE_KINDS,
+  EMPTY_FIELDS,
+  type ComposeFields,
+  type ComposeKind
+} from '../lib/compose';
+import { formatLabel } from '../lib/content';
+import { CodeImage } from './CodeImage';
+
+// "New code": type in a code by hand (or edit a copy of an existing entry),
+// see it drawn live, and save it to history as a manual entry. 2D formats get
+// a form per content type (Wi-Fi, contact, …); 1D formats take their data as
+// typed. Validation is barcodeSpec's, so "valid here" = "renders in History".
+
+const FORMAT_GROUPS: { label: string; formats: string[] }[] = [
+  { label: '2D', formats: ['qr_code', 'aztec', 'data_matrix', 'pdf417'] },
+  { label: 'Retail', formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] },
+  { label: 'Industrial', formats: ['code_128', 'code_39', 'code_93', 'codabar', 'itf'] }
+];
+const MATRIX = new Set(FORMAT_GROUPS[0].formats);
+const DIGITS_ONLY = new Set(['ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf']);
+
+const LINEAR_HELP: Record<string, string> = {
+  ean_13: '12 digits (the check digit is added) or all 13',
+  ean_8: '7 digits (the check digit is added) or all 8',
+  upc_a: '11 digits (the check digit is added) or all 12',
+  upc_e: '7 digits starting with 0 or 1 (the check digit is added) or all 8',
+  code_128: 'Letters, digits and symbols (Latin-1)',
+  code_39: 'A–Z, 0–9, space and - . $ / + %. Other characters make a longer code.',
+  code_93: 'A–Z, 0–9, space and - . $ / + %. Other characters make a longer code.',
+  codabar: 'Digits and - $ : / . +, optionally between start/stop letters A–D',
+  itf: 'An even number of digits'
+};
+
+/** Time the preview waits for typing to pause before redrawing. */
+const PREVIEW_DELAY_MS = 300;
+
+export interface NewCodeInit {
+  format: string;
+  code: string;
+}
+
+interface Props {
+  /** Pre-fill from an existing entry ("Edit copy"). */
+  initial?: NewCodeInit;
+  onSave: (format: string, code: string, note: string) => Promise<void>;
+  onClose: () => void;
+}
+
+type Evaluated =
+  | { ok: true; format: string; code: string; spec: BarcodeSpec; added?: string }
+  | { ok: false; reason: string };
+
+function evaluate(format: string, kind: ComposeKind, fields: ComposeFields): Evaluated {
+  const built = compose(kind, fields[kind]);
+  if (!built.ok) return built;
+  // Digit-only symbologies: spaces are only ever grouping ("5 901234 123457").
+  const data = DIGITS_ONLY.has(format) ? built.text.replace(/\s+/g, '') : built.text;
+  const cd = withCheckDigit(format, data);
+  if (!cd.ok) return cd;
+  const spec = barcodeSpec(format, cd.code);
+  if (!spec.ok) return spec;
+  return { ok: true, format, code: cd.code, spec: spec.spec, added: cd.added };
+}
+
+function initialState(initial?: NewCodeInit): { format: string; kind: ComposeKind; fields: ComposeFields } {
+  if (!initial) return { format: 'qr_code', kind: 'text', fields: EMPTY_FIELDS };
+  const f = normalizeFormat(initial.format);
+  const format = (RENDERABLE_FORMATS as readonly string[]).includes(f) ? f : 'qr_code';
+  const pre = MATRIX.has(format) ? prefillFor(initial.code) : { kind: 'text' as const, fields: { text: initial.code } };
+  return { format, kind: pre.kind, fields: { ...EMPTY_FIELDS, [pre.kind]: pre.fields } };
+}
+
+function Row({ label, children }: { label: string; children: ComponentChildren }) {
+  return (
+    <label class="compose-row">
+      <span class="compose-label">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+type InputProps = {
+  label: string;
+  value: string;
+  onValue: (v: string) => void;
+  type?: 'text' | 'url' | 'email' | 'tel' | 'date' | 'datetime-local';
+  inputMode?: 'numeric' | 'decimal';
+  placeholder?: string;
+  multiline?: boolean;
+  plain?: boolean; // no autocorrect / autocapitalise (addresses, codes)
+};
+
+function Input({ label, value, onValue, type = 'text', inputMode, placeholder, multiline, plain }: InputProps) {
+  const common = {
+    value,
+    placeholder,
+    inputMode,
+    spellcheck: plain ? false : undefined,
+    autocapitalize: plain ? ('off' as const) : undefined,
+    autocomplete: 'off',
+    onInput: (ev: Event) => onValue((ev.target as HTMLInputElement).value)
+  };
+  return (
+    <Row label={label}>
+      {multiline ? (
+        <textarea rows={4} {...common} />
+      ) : (
+        // Preact types `type` as a union of per-type attribute sets; ours are all text-like.
+        <input {...common} type={type as 'text'} />
+      )}
+    </Row>
+  );
+}
+
+export function NewCode({ initial, onSave, onClose }: Props) {
+  const [state] = useState(() => initialState(initial));
+  const [format, setFormat] = useState(state.format);
+  const [kind, setKind] = useState<ComposeKind>(state.kind);
+  const [fields, setFields] = useState<ComposeFields>(state.fields);
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  // Key of the last preview that drew successfully: Save needs the shown one.
+  const [drawn, setDrawn] = useState<string | null>(null);
+
+  const matrix = MATRIX.has(format);
+  const activeKind: ComposeKind = matrix ? kind : 'text';
+  const current = useMemo(() => evaluate(format, activeKind, fields), [format, activeKind, fields]);
+  const [shown, setShown] = useState<Evaluated>(current);
+  useEffect(() => {
+    const t = window.setTimeout(() => setShown(current), PREVIEW_DELAY_MS);
+    return () => window.clearTimeout(t);
+  }, [current]);
+
+  const shownKey = shown.ok ? `${shown.format}\n${shown.code}` : null;
+  const canSave = !saving && shown === current && shown.ok && drawn === shownKey;
+
+  // Android back / browser back closes this screen instead of leaving the app.
+  const closedByBack = useRef(false);
+  useEffect(() => {
+    history.pushState({ newCode: true }, '');
+    const onPop = () => {
+      closedByBack.current = true;
+      onClose();
+    };
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      // Closed some other way (tab switch): drop the entry we pushed.
+      if (!closedByBack.current) history.back();
+    };
+  }, []);
+  const close = () => history.back();
+
+  function patch<K extends ComposeKind>(k: K, p: Partial<ComposeFields[K]>) {
+    setFields((f) => ({ ...f, [k]: { ...f[k], ...p } }));
+  }
+
+  function changeFormat(next: string) {
+    // Leaving the 2D group: carry the form's content over as text, so it isn't lost.
+    if (!MATRIX.has(next) && matrix && kind !== 'text') {
+      const built = compose(kind, fields[kind]);
+      if (built.ok) patch('text', { text: built.text });
+    }
+    setFormat(next);
+  }
+
+  function changeKind(next: ComposeKind) {
+    // Switching a filled-in form to Text shows (and lets you edit) its raw text.
+    if (next === 'text' && kind !== 'text') {
+      const built = compose(kind, fields[kind]);
+      if (built.ok) patch('text', { text: built.text });
+    }
+    setKind(next);
+  }
+
+  async function save() {
+    if (!canSave || !shown.ok) return;
+    setSaving(true);
+    try {
+      await onSave(shown.format, shown.code, note.trim());
+      close();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const previewEntry = useMemo<ScanEntry | null>(
+    () =>
+      shown.ok
+        ? { id: 'preview', code: shown.code, format: shown.format, timestamp: Date.now(), source: 'manual' }
+        : null,
+    [shown]
+  );
+
+  return (
+    <div class="compose">
+      <div class="compose-bar">
+        <button onClick={close}>← Back</button>
+        <h2>{initial ? 'Edit copy' : 'New code'}</h2>
+      </div>
+
+      <Row label="Format">
+        <select value={format} onChange={(ev) => changeFormat((ev.target as HTMLSelectElement).value)}>
+          {FORMAT_GROUPS.map((g) => (
+            <optgroup key={g.label} label={g.label}>
+              {g.formats.map((f) => (
+                <option key={f} value={f}>
+                  {formatLabel(f)}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </Row>
+
+      {matrix && (
+        <Row label="Content">
+          <select value={kind} onChange={(ev) => changeKind((ev.target as HTMLSelectElement).value as ComposeKind)}>
+            {COMPOSE_KINDS.map((k) => (
+              <option key={k.kind} value={k.kind}>
+                {k.label}
+              </option>
+            ))}
+          </select>
+        </Row>
+      )}
+
+      <div class="compose-fields">
+        <KindFields kind={activeKind} format={format} fields={fields} patch={patch} />
+      </div>
+
+      {!shown.ok && <p class="compose-msg">{shown.reason}</p>}
+      {shown.ok && shown.added && (
+        <p class="compose-msg ok">
+          Check digit {shown.added} added: <code>{shown.code}</code>
+        </p>
+      )}
+
+      {shown.ok && previewEntry && (
+        <CodeImage
+          key={shownKey}
+          entry={previewEntry}
+          spec={shown.spec}
+          hint={`Preview of the ${formatLabel(shown.format)} that will be saved.`}
+          onStatus={(ok) => setDrawn(ok ? shownKey : null)}
+        />
+      )}
+
+      <Input label="Note (optional)" value={note} onValue={setNote} placeholder="e.g. Guest Wi-Fi, shelf B3" />
+
+      <div class="compose-actions">
+        <button class="primary" onClick={save} disabled={!canSave}>
+          Save to history
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function KindFields({
+  kind,
+  format,
+  fields,
+  patch
+}: {
+  kind: ComposeKind;
+  format: string;
+  fields: ComposeFields;
+  patch: <K extends ComposeKind>(k: K, p: Partial<ComposeFields[K]>) => void;
+}) {
+  switch (kind) {
+    case 'text': {
+      const help = LINEAR_HELP[format];
+      if (!help) {
+        return (
+          <Input label="Text" multiline plain value={fields.text.text} onValue={(text) => patch('text', { text })} />
+        );
+      }
+      return (
+        <>
+          <Input
+            label="Data"
+            plain
+            inputMode={DIGITS_ONLY.has(format) ? 'numeric' : undefined}
+            value={fields.text.text}
+            onValue={(text) => patch('text', { text })}
+          />
+          <p class="compose-help">{help}</p>
+        </>
+      );
+    }
+    case 'url':
+      return (
+        <Input
+          label="Web address"
+          type="url"
+          plain
+          placeholder="https://example.com"
+          value={fields.url.url}
+          onValue={(url) => patch('url', { url })}
+        />
+      );
+    case 'wifi': {
+      const w = fields.wifi;
+      return (
+        <>
+          <Input label="Network name" plain value={w.ssid} onValue={(ssid) => patch('wifi', { ssid })} />
+          <Row label="Security">
+            <select
+              value={w.security}
+              onChange={(ev) =>
+                patch('wifi', { security: (ev.target as HTMLSelectElement).value as typeof w.security })
+              }
+            >
+              <option value="WPA">WPA / WPA2 / WPA3</option>
+              <option value="WEP">WEP</option>
+              <option value="nopass">None (open network)</option>
+            </select>
+          </Row>
+          {w.security !== 'nopass' && (
+            <Input label="Password" plain value={w.password} onValue={(password) => patch('wifi', { password })} />
+          )}
+          <label class="compose-check">
+            <input
+              type="checkbox"
+              checked={w.hidden}
+              onChange={(ev) => patch('wifi', { hidden: (ev.target as HTMLInputElement).checked })}
+            />
+            Hidden network
+          </label>
+        </>
+      );
+    }
+    case 'contact': {
+      const c = fields.contact;
+      return (
+        <>
+          <Input label="First name" value={c.first} onValue={(first) => patch('contact', { first })} />
+          <Input label="Last name" value={c.last} onValue={(last) => patch('contact', { last })} />
+          <Input label="Organisation" value={c.org} onValue={(org) => patch('contact', { org })} />
+          <Input label="Job title" value={c.title} onValue={(title) => patch('contact', { title })} />
+          <Input label="Phone" type="tel" value={c.phone} onValue={(phone) => patch('contact', { phone })} />
+          <Input label="Email" type="email" plain value={c.email} onValue={(email) => patch('contact', { email })} />
+          <Input label="Website" type="url" plain value={c.url} onValue={(url) => patch('contact', { url })} />
+          <Input label="Address" value={c.address} onValue={(address) => patch('contact', { address })} />
+        </>
+      );
+    }
+    case 'email': {
+      const e = fields.email;
+      return (
+        <>
+          <Input label="To" type="email" plain value={e.to} onValue={(to) => patch('email', { to })} />
+          <Input label="Subject" value={e.subject} onValue={(subject) => patch('email', { subject })} />
+          <Input label="Message" multiline value={e.body} onValue={(body) => patch('email', { body })} />
+        </>
+      );
+    }
+    case 'phone':
+      return (
+        <Input
+          label="Phone number"
+          type="tel"
+          placeholder="+40 712 345 678"
+          value={fields.phone.number}
+          onValue={(number) => patch('phone', { number })}
+        />
+      );
+    case 'sms': {
+      const s = fields.sms;
+      return (
+        <>
+          <Input label="Phone number" type="tel" value={s.number} onValue={(number) => patch('sms', { number })} />
+          <Input label="Message" multiline value={s.message} onValue={(message) => patch('sms', { message })} />
+        </>
+      );
+    }
+    case 'geo': {
+      const g = fields.geo;
+      return (
+        <>
+          <Input
+            label="Latitude"
+            inputMode="decimal"
+            plain
+            placeholder="44.4268 (or paste “44.4268, 26.1025”)"
+            value={g.lat}
+            onValue={(lat) => {
+              // A pasted "lat, lng" pair (as maps apps copy it) fills both fields.
+              const pair = /^\s*([+-]?\d+(?:\.\d+)?)\s*[,;]\s*([+-]?\d+(?:\.\d+)?)\s*$/.exec(lat);
+              patch('geo', pair ? { lat: pair[1], lng: pair[2] } : { lat });
+            }}
+          />
+          <Input label="Longitude" inputMode="decimal" plain placeholder="26.1025" value={g.lng} onValue={(lng) => patch('geo', { lng })} />
+          <Input label="Place name (optional)" value={g.label} onValue={(label) => patch('geo', { label })} />
+        </>
+      );
+    }
+    case 'calendar': {
+      const c = fields.calendar;
+      const type = c.allDay ? 'date' : 'datetime-local';
+      return (
+        <>
+          <Input label="Title" value={c.summary} onValue={(summary) => patch('calendar', { summary })} />
+          <label class="compose-check">
+            <input
+              type="checkbox"
+              checked={c.allDay}
+              onChange={(ev) => {
+                const allDay = (ev.target as HTMLInputElement).checked;
+                // Keep the dates when switching input type (a date input drops a time).
+                const conv = (v: string, time: string) => (!v ? v : allDay ? v.slice(0, 10) : `${v.slice(0, 10)}T${time}`);
+                patch('calendar', { allDay, start: conv(c.start, '09:00'), end: conv(c.end, '10:00') });
+              }}
+            />
+            All day
+          </label>
+          <Input label="Starts" type={type} value={c.start} onValue={(start) => patch('calendar', { start })} />
+          <Input label={c.allDay ? 'Last day (optional)' : 'Ends (optional)'} type={type} value={c.end} onValue={(end) => patch('calendar', { end })} />
+          <Input label="Location" value={c.location} onValue={(location) => patch('calendar', { location })} />
+          <Input label="Description" multiline value={c.description} onValue={(description) => patch('calendar', { description })} />
+        </>
+      );
+    }
+  }
+}

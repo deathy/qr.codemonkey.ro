@@ -275,3 +275,44 @@ features, not incidentals.
   upright. Scanners read PDF417/QR at any angle, so rotation costs nothing at a gate.
 - **Also fixed:** ZXing reports `pdf_417` while the native API says `pdf417`;
   `normalizeFormat` maps both, so the label shows "PDF417" either way.
+
+## D18 — Manual entries: type in a code, keep it in history
+
+- **Problem:** D17 can show any *scanned* code again, but codes you only have as text
+  (a Wi-Fi password, a product number, a link) had no way in.
+- **Decision:** History → **+ New** opens a **New code** screen; what you save there
+  is an ordinary history entry with `source: 'manual'`, so listing, notes, Show code,
+  full screen, PNG/SVG/share, export and import all work exactly as for scans. The
+  entry gets a small "✎ Manual" tag; it never gets GPS or a frame image.
+- **Data model:** `source` is optional and only ever `'manual'`: absent means scanned,
+  so existing databases and exports need no migration and `EXPORT_VERSION` stays 1.
+  Import keeps `source: 'manual'` and drops any other value. `timestamp` is when the
+  entry was created (the export's `scannedAt` keeps its name for compatibility).
+  Manual entries are immutable like scans (D6); to change one, **Edit copy** opens
+  New code pre-filled and saves a new entry. Edit copy works on scans too.
+- **Screen:** pick the format (all 13 we scan), then enter the data. Validation is
+  `barcodeSpec`'s, so "valid here" means "renders in History"; the preview reuses
+  D17's renderer, and **Save** only enables once it has actually drawn (the encoder
+  can still refuse valid-looking data, e.g. text too long for a QR code). Typing
+  pauses ~300 ms before the preview redraws. Back (Android / browser) closes the
+  screen instead of leaving the app.
+- **Check digits** (`src/lib/check-digit.ts`): EAN-13/8, UPC-A/E accept the digits
+  *without* the check digit, which is worked out and appended so the stored code is
+  what a scan would have stored; a full code with a wrong check digit names the right
+  one. UPC-E's is the check digit of its UPC-A expansion. Tests cross-check every
+  result against bwip-js, which verifies check digits itself.
+- **Content forms** (2D formats; `src/lib/compose.ts`): Text, Link, Wi-Fi, Contact,
+  Email, Phone, SMS, Location, Event. Each builds the text that `parse.ts` reads back
+  into the same card, and the tests check exactly that round trip (plus a real QR
+  encode → ZXing decode for the escaping-heavy ones). Formats chosen for scanner
+  compatibility: `WIFI:` with MeCard escaping, vCard 3.0 (N + FN), `mailto:`, `tel:`,
+  `SMSTO:number:message`, `geo:lat,lng?q=label`, and a bare `VEVENT` with timed
+  events in UTC and all-day events as `VALUE=DATE` with an exclusive end. Boarding
+  passes, SEPA, QR-bill and OTP have no form: building those by hand is rarely
+  useful and easy to get wrong; Text still accepts them.
+- **Edit copy pre-fill:** opens a form only when rebuilding from it parses to exactly
+  the same content (e.g. a `WIFI:T:SAE` or a `mailto:` with `cc` opens as Text);
+  contacts and events always open as Text, since they can carry far more than the
+  form holds. Text keeps the code byte for byte.
+- **Also fixed:** an all-day event's end (exclusive in iCalendar) is now shown as its
+  last day, so a one-day event no longer reads "Mar 5 → Mar 6".

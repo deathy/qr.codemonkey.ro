@@ -63,7 +63,13 @@ function whenLabel(p: { start?: Date; end?: Date; allDay: boolean }): string {
     ? { dateStyle: 'medium' }
     : { dateStyle: 'medium', timeStyle: 'short' };
   const start = p.start.toLocaleString(undefined, opts);
-  const end = p.end ? p.end.toLocaleString(undefined, opts) : '';
+  let last = p.end;
+  if (last && p.allDay) {
+    // An all-day DTEND is exclusive (the day after the event); show its last day.
+    last = new Date(last.getFullYear(), last.getMonth(), last.getDate() - 1);
+    if (last <= p.start) last = undefined; // a one-day event
+  }
+  const end = last ? last.toLocaleString(undefined, opts) : '';
   return end ? `${start} → ${end}` : start;
 }
 

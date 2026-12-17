@@ -23,6 +23,12 @@ export interface ScanEntry {
   gps?: GpsFix | null;
   /** True when a frame image is stored under this id in the images store. */
   hasImage?: boolean;
+  /**
+   * How the entry was made: typed in by hand on the New code screen, or (when
+   * absent) read by the scanner. Absent rather than 'scan' so entries stored
+   * and exported before this field existed need no migration.
+   */
+  source?: 'manual';
 }
 
 export interface Settings {

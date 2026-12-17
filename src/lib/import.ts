@@ -52,7 +52,7 @@ export function dataUrlToBlob(dataUrl: unknown): Blob | undefined {
 
 function parseEntry(raw: unknown): ImportItem | null {
   if (!isObject(raw)) return null;
-  const { id, code, format, timestamp, note, gps, image } = raw;
+  const { id, code, format, timestamp, note, gps, image, source } = raw;
   if (typeof code !== 'string' || typeof format !== 'string') return null;
   // Prefer the numeric timestamp; fall back to the human-readable `scannedAt`.
   const ts = isFiniteNumber(timestamp)
@@ -72,6 +72,7 @@ function parseEntry(raw: unknown): ImportItem | null {
     hasImage: Boolean(blob)
   };
   if (typeof note === 'string' && note) entry.note = note;
+  if (source === 'manual') entry.source = 'manual';
   return blob ? { entry, image: blob } : { entry };
 }
 

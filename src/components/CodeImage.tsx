@@ -30,7 +30,16 @@ function errorText(err: unknown): string {
   return msg.replace(/^bwipp?(-js)?[.:][^:]*:\s*/, '');
 }
 
-export function CodeImage({ entry, spec }: { entry: ScanEntry; spec: BarcodeSpec }) {
+interface Props {
+  entry: ScanEntry;
+  spec: BarcodeSpec;
+  /** Replaces the line under the preview. */
+  hint?: string;
+  /** Told whether the encoder drew the code (true) or rejected the data (false). */
+  onStatus?: (ok: boolean) => void;
+}
+
+export function CodeImage({ entry, spec, hint, onStatus }: Props) {
   const [svg, setSvg] = useState<string | null>(null);
   const [svgUrl, setSvgUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +55,7 @@ export function CodeImage({ entry, spec }: { entry: ScanEntry; spec: BarcodeSpec
   useEffect(() => {
     let url: string | null = null;
     let cancelled = false;
+    setError(null);
     loadRenderer()
       .then((mod) => {
         if (cancelled) return;
@@ -54,8 +64,13 @@ export function CodeImage({ entry, spec }: { entry: ScanEntry; spec: BarcodeSpec
         setSvg(out);
         setSvgUrl(url);
         setRenderer(mod);
+        onStatus?.(true);
       })
-      .catch((err) => !cancelled && setError(errorText(err)));
+      .catch((err) => {
+        if (cancelled) return;
+        setError(errorText(err));
+        onStatus?.(false);
+      });
     return () => {
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
@@ -106,7 +121,7 @@ export function CodeImage({ entry, spec }: { entry: ScanEntry; spec: BarcodeSpec
         {svgUrl ? (
           <img
             src={svgUrl}
-            alt={`${label} for this scan`}
+            alt={`${label} for this entry`}
             title="Show full screen"
             onClick={() => setFullscreen(true)}
           />
@@ -115,8 +130,10 @@ export function CodeImage({ entry, spec }: { entry: ScanEntry; spec: BarcodeSpec
         )}
       </div>
       <p class="code-image-hint">
-        Re-created from the saved text as a {label}. It scans to the same content, but may not
-        look identical to the original.
+        {hint ??
+          (entry.source === 'manual'
+            ? `Drawn from the entered text as a ${label}.`
+            : `Re-created from the saved text as a ${label}. It scans to the same content, but may not look identical to the original.`)}
       </p>
       <div class="entry-actions">
         <button onClick={() => setFullscreen(true)} disabled={!renderer}>

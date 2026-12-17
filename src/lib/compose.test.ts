@@ -1,0 +1,226 @@
+import { describe, it, expect } from 'vitest';
+import { BarcodeFormat, DecodeHintType, MultiFormatReader } from '@zxing/library';
+import { compose, prefillFor, parseLocalDateTime, EMPTY_FIELDS, type ComposeFields } from './compose';
+import { parsePayload } from './parse';
+import { barcodeSpec } from './barcode-spec';
+import { rasterize, toBitmap } from './test-support/raster';
+
+// Every builder's output must parse back into the same kind and fields (the
+// card History shows for it), and survive a real QR encode → decode.
+// Test data is fictional (see D15).
+
+function built<K extends keyof ComposeFields>(kind: K, fields: Partial<ComposeFields[K]>): string {
+  const r = compose(kind, { ...EMPTY_FIELDS[kind], ...fields });
+  if (!r.ok) throw new Error(r.reason);
+  return r.text;
+}
+
+function reason<K extends keyof ComposeFields>(kind: K, fields: Partial<ComposeFields[K]>): string {
+  const r = compose(kind, { ...EMPTY_FIELDS[kind], ...fields });
+  return r.ok ? '(ok)' : r.reason;
+}
+
+function qrRoundTrip(text: string): string {
+  const spec = barcodeSpec('qr_code', text);
+  if (!spec.ok) throw new Error(spec.reason);
+  const hints = new Map<DecodeHintType, unknown>([[DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.QR_CODE]]]);
+  const raster = rasterize(spec.spec.bcid, spec.spec.text, spec.spec.opts);
+  return new MultiFormatReader().decode(toBitmap(raster), hints).getText();
+}
+
+describe('compose: Wi-Fi', () => {
+  it('builds a WIFI: string that parses back, escaping special characters', () => {
+    const text = built('wifi', { ssid: 'Café; "Guest", 5:GHz\\', password: 'p;a:s,s"\\', security: 'WPA' });
+    expect(text).toBe('WIFI:T:WPA;S:Café\\; \\"Guest\\"\\, 5\\:GHz\\\\;P:p\\;a\\:s\\,s\\"\\\\;;');
+    expect(parsePayload(text)).toMatchObject({
+      kind: 'wifi',
+      ssid: 'Café; "Guest", 5:GHz\\',
+      password: 'p;a:s,s"\\',
+      security: 'WPA',
+      hidden: false
+    });
+    expect(qrRoundTrip(text)).toBe(text);
+  });
+
+  it('open and hidden networks', () => {
+    const text = built('wifi', { ssid: 'Lobby', security: 'nopass', password: 'ignored', hidden: true });
+    expect(text).toBe('WIFI:T:nopass;S:Lobby;H:true;;');
+    expect(parsePayload(text)).toMatchObject({ kind: 'wifi', security: 'NOPASS', hidden: true });
+    expect(parsePayload(text)).not.toHaveProperty('password', 'ignored');
+  });
+
+  it('needs a name, and a password unless open', () => {
+    expect(reason('wifi', {})).toBe('Enter the network name');
+    expect(reason('wifi', { ssid: 'x' })).toMatch(/password/);
+  });
+});
+
+describe('compose: link', () => {
+  it('adds https:// when no scheme is typed', () => {
+    expect(built('url', { url: 'example.com/a?b=1' })).toBe('https://example.com/a?b=1');
+    expect(parsePayload(built('url', { url: 'http://example.com' })).kind).toBe('url');
+  });
+  it('rejects non-web schemes and non-addresses', () => {
+    expect(reason('url', { url: 'javascript:alert(1)' })).toMatch(/http/);
+    expect(reason('url', { url: 'hello' })).toBe('Not a valid web address');
+  });
+});
+
+describe('compose: contact', () => {
+  it('builds a vCard 3.0 that parses back', () => {
+    const text = built('contact', {
+      first: 'Ana',
+      last: 'Popescu',
+      org: 'Exemplu SRL',
+      title: 'Engineer',
+      phone: '+40 712 345 678',
+      email: 'ana@example.com',
+      url: 'https://example.com',
+      address: 'Str. Exemplu 1, București'
+    });
+    expect(text.split('\r\n').slice(0, 4)).toEqual(['BEGIN:VCARD', 'VERSION:3.0', 'N:Popescu;Ana;;;', 'FN:Ana Popescu']);
+    expect(parsePayload(text)).toMatchObject({
+      kind: 'contact',
+      name: 'Ana Popescu',
+      org: 'Exemplu SRL',
+      title: 'Engineer',
+      phones: ['+40 712 345 678'],
+      emails: ['ana@example.com'],
+      url: 'https://example.com',
+      address: 'Str. Exemplu 1, București'
+    });
+    expect(qrRoundTrip(text)).toBe(text);
+  });
+
+  it('an organisation alone is enough', () => {
+    expect(parsePayload(built('contact', { org: 'Exemplu SRL' }))).toMatchObject({ name: 'Exemplu SRL' });
+  });
+
+  it('validates', () => {
+    expect(reason('contact', { phone: '123' })).toMatch(/name/);
+    expect(reason('contact', { first: 'A', phone: 'call me' })).toMatch(/phone/);
+    expect(reason('contact', { first: 'A', email: 'nope' })).toMatch(/email/);
+  });
+});
+
+describe('compose: email, phone, SMS', () => {
+  it('mailto with encoded subject and body', () => {
+    const text = built('email', { to: 'a@example.com', subject: 'Hi & bye?', body: 'Line 1\nLine 2 + more' });
+    expect(text).toBe('mailto:a@example.com?subject=Hi%20%26%20bye%3F&body=Line%201%0ALine%202%20%2B%20more');
+    expect(parsePayload(text)).toMatchObject({
+      kind: 'email',
+      to: 'a@example.com',
+      subject: 'Hi & bye?',
+      body: 'Line 1\nLine 2 + more'
+    });
+    expect(built('email', { to: 'a@example.com' })).toBe('mailto:a@example.com');
+  });
+
+  it('tel: drops separators', () => {
+    expect(built('phone', { number: '+40 (712) 345-678' })).toBe('tel:+40712345678');
+    expect(parsePayload('tel:+40712345678')).toMatchObject({ kind: 'phone', number: '+40712345678' });
+    expect(reason('phone', { number: 'abc' })).toBe('Not a valid phone number');
+  });
+
+  it('SMSTO with a message that contains colons', () => {
+    const text = built('sms', { number: '+40712345678', message: 'Code: 1234' });
+    expect(text).toBe('SMSTO:+40712345678:Code: 1234');
+    expect(parsePayload(text)).toMatchObject({ kind: 'sms', number: '+40712345678', message: 'Code: 1234' });
+    expect(built('sms', { number: '112' })).toBe('SMSTO:112');
+  });
+});
+
+describe('compose: location', () => {
+  it('geo: URI with optional label', () => {
+    const text = built('geo', { lat: '44.4268', lng: '26.1025', label: 'Piața Unirii' });
+    expect(text).toBe('geo:44.4268,26.1025?q=Pia%C8%9Ba%20Unirii');
+    expect(parsePayload(text)).toMatchObject({ kind: 'geo', lat: 44.4268, lng: 26.1025, label: 'Piața Unirii' });
+  });
+  it('accepts a decimal comma and validates ranges', () => {
+    expect(built('geo', { lat: '-33,8688', lng: '151,2093' })).toBe('geo:-33.8688,151.2093');
+    expect(reason('geo', { lat: '91', lng: '0' })).toMatch(/Latitude/);
+    expect(reason('geo', { lat: '0', lng: '-181' })).toMatch(/Longitude/);
+    expect(reason('geo', { lat: '1' })).toMatch(/latitude and longitude/);
+  });
+});
+
+describe('compose: event', () => {
+  it('timed event in UTC, parsing back to the same instants', () => {
+    const text = built('calendar', {
+      summary: 'Launch; party, v2',
+      start: '2027-03-05T19:30',
+      end: '2027-03-05T22:00',
+      location: 'Hall A',
+      description: 'Bring\na friend'
+    });
+    const lines = text.split('\r\n');
+    expect(lines[0]).toBe('BEGIN:VEVENT');
+    expect(lines[lines.length - 1]).toBe('END:VEVENT');
+    expect(lines).toContain('SUMMARY:Launch\\; party\\, v2');
+    expect(lines.find((l) => l.startsWith('DTSTART'))).toMatch(/^DTSTART:\d{8}T\d{6}Z$/);
+    expect(parsePayload(text)).toMatchObject({
+      kind: 'calendar',
+      summary: 'Launch; party, v2',
+      start: new Date(2027, 2, 5, 19, 30),
+      end: new Date(2027, 2, 5, 22, 0),
+      allDay: false,
+      location: 'Hall A',
+      description: 'Bring\na friend'
+    });
+  });
+
+  it('all-day event: DATE values, exclusive end', () => {
+    const text = built('calendar', { summary: 'Fair', allDay: true, start: '2027-03-05', end: '2027-03-07' });
+    expect(text).toContain('DTSTART;VALUE=DATE:20270305');
+    expect(text).toContain('DTEND;VALUE=DATE:20270308');
+    expect(parsePayload(text)).toMatchObject({ allDay: true, start: new Date(2027, 2, 5), end: new Date(2027, 2, 8) });
+    // A time left over from the timed inputs is ignored.
+    expect(built('calendar', { summary: 'Fair', allDay: true, start: '2027-03-05T10:00' })).toContain(
+      'DTSTART;VALUE=DATE:20270305'
+    );
+  });
+
+  it('validates', () => {
+    expect(reason('calendar', { start: '2027-03-05T10:00' })).toBe('Enter the event title');
+    expect(reason('calendar', { summary: 'x' })).toBe('Pick when the event starts');
+    expect(reason('calendar', { summary: 'x', start: '2027-03-05T10:00', end: '2027-03-05T09:00' })).toMatch(/after/);
+    expect(reason('calendar', { summary: 'x', allDay: true, start: '2027-03-05', end: '2027-03-04' })).toMatch(/on or after/);
+  });
+
+  it('parseLocalDateTime', () => {
+    expect(parseLocalDateTime('2027-03-05')).toEqual(new Date(2027, 2, 5));
+    expect(parseLocalDateTime('2027-03-05T07:08:09')).toEqual(new Date(2027, 2, 5, 7, 8, 9));
+    expect(parseLocalDateTime('05/03/2027')).toBeNull();
+  });
+});
+
+describe('compose: text', () => {
+  it('keeps the text exactly, but not blank', () => {
+    expect(built('text', { text: '  hi\n' })).toBe('  hi\n');
+    expect(reason('text', { text: ' \n ' })).toMatch(/Enter/);
+  });
+});
+
+describe('prefillFor (Edit copy)', () => {
+  it('opens Wi-Fi, links, email, phone, SMS and locations as their form', () => {
+    expect(prefillFor('WIFI:S:Home;T:WPA;P:secret;;')).toEqual({
+      kind: 'wifi',
+      fields: { ssid: 'Home', security: 'WPA', password: 'secret', hidden: false }
+    });
+    expect(prefillFor('https://example.com/x').kind).toBe('url');
+    expect(prefillFor('mailto:a@example.com?subject=Hi').kind).toBe('email');
+    expect(prefillFor('tel:+40712345678').kind).toBe('phone');
+    expect(prefillFor('SMSTO:+40712345678:hello').kind).toBe('sms');
+    expect(prefillFor('geo:44.4268,26.1025').kind).toBe('geo');
+  });
+
+  it('falls back to exact text when the form would lose or change something', () => {
+    const text = (code: string) => expect(prefillFor(code)).toEqual({ kind: 'text', fields: { text: code } });
+    text('WIFI:T:SAE;S:Home;P:secret;;'); // WPA3-only type the form doesn't offer
+    text('mailto:a@example.com?cc=b@example.com'); // cc has no field
+    text('tel:+40 712 345 678'); // the form would drop the spaces
+    text('BEGIN:VCARD\r\nVERSION:3.0\r\nFN:A\r\nNOTE:x\r\nEND:VCARD'); // contacts: always text
+    text('BEGIN:VEVENT\r\nSUMMARY:x\r\nDTSTART:20270305\r\nEND:VEVENT'); // events: always text
+    text('just some text');
+  });
+});

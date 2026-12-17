@@ -73,6 +73,18 @@ describe('parseImport', () => {
     expect(invalid).toBe(5);
   });
 
+  it('keeps manual entries marked as manual, and nothing else', () => {
+    const { items } = parseImport(
+      file([
+        { ...base, id: 'm', source: 'manual' },
+        { ...base, id: 's' },
+        { ...base, id: 'x', source: 'bogus' }
+      ])
+    );
+    expect(items.map((i) => i.entry.source)).toEqual(['manual', undefined, undefined]);
+    expect(items[1].entry).not.toHaveProperty('source');
+  });
+
   it('falls back to scannedAt when timestamp is missing', () => {
     const { timestamp: _t, ...noTs } = base;
     const { items } = parseImport(file([noTs]));

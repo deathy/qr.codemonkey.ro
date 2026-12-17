@@ -6,6 +6,7 @@ import { ParsedBody, ParsedActions } from './ParsedCard';
 import { getImage } from '../lib/db';
 import { barcodeSpec } from '../lib/barcode-spec';
 import { CodeImage } from './CodeImage';
+import type { NewCodeInit } from './NewCode';
 
 interface Props {
   entries: ScanEntry[];
@@ -14,15 +15,20 @@ interface Props {
   onClearAll: () => void;
   onExport: () => void;
   onImport: (file: File) => void;
+  /** Open the New code screen, optionally pre-filled from an entry. */
+  onNew: (initial?: NewCodeInit) => void;
 }
 
-export function History({ entries, onDelete, onNote, onClearAll, onExport, onImport }: Props) {
+export function History({ entries, onDelete, onNote, onClearAll, onExport, onImport, onNew }: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
   return (
     <div class="history">
       <div class="history-bar">
-        <span>{entries.length} {entries.length === 1 ? 'scan' : 'scans'}</span>
+        <span class="history-count">{entries.length} {entries.length === 1 ? 'scan' : 'scans'}</span>
         <span class="spacer" />
+        <button class="primary" onClick={() => onNew()} title="Type in a code by hand">
+          + New
+        </button>
         <button onClick={() => fileInput.current?.click()} title="Import scans from a JSON export">
           Import
         </button>
@@ -52,11 +58,22 @@ export function History({ entries, onDelete, onNote, onClearAll, onExport, onImp
         </button>
       </div>
 
-      {!entries.length && <p class="empty">No scans yet. Scanned codes will appear here, or use Import to restore a JSON export.</p>}
+      {!entries.length && (
+        <p class="empty">
+          No scans yet. Scanned codes will appear here. Use + New to type one in, or Import to
+          restore a JSON export.
+        </p>
+      )}
 
       <ul class="entry-list">
         {entries.map((e) => (
-          <EntryRow key={e.id} entry={e} onDelete={onDelete} onNote={onNote} />
+          <EntryRow
+            key={e.id}
+            entry={e}
+            onDelete={onDelete}
+            onNote={onNote}
+            onCopyEdit={() => onNew({ format: e.format, code: e.code })}
+          />
         ))}
       </ul>
     </div>
@@ -66,11 +83,13 @@ export function History({ entries, onDelete, onNote, onClearAll, onExport, onImp
 function EntryRow({
   entry,
   onDelete,
-  onNote
+  onNote,
+  onCopyEdit
 }: {
   entry: ScanEntry;
   onDelete: (id: string) => void;
   onNote: (id: string, note: string) => void;
+  onCopyEdit: () => void;
 }) {
   const parsed = parsePayload(entry.code);
   const render = useMemo(() => barcodeSpec(entry.format, entry.code), [entry.format, entry.code]);
@@ -111,6 +130,11 @@ function EntryRow({
       <div class="entry-head">
         <span class={`badge kind-${parsed.kind}`}>{kindLabel(parsed.kind)}</span>
         <span class="format">{formatLabel(entry.format)}</span>
+        {entry.source === 'manual' && (
+          <span class="manual-tag" title="Typed in by hand, not scanned">
+            ✎ Manual
+          </span>
+        )}
         <span class="spacer" />
         <time>{new Date(entry.timestamp).toLocaleString()}</time>
       </div>
@@ -171,6 +195,11 @@ function EntryRow({
             title="Re-create this code as an image you can save or share"
           >
             {showCode ? 'Hide code' : 'Show code'}
+          </button>
+        )}
+        {render.ok && (
+          <button onClick={onCopyEdit} title="Open a pre-filled copy in New code, to change and save as a new entry">
+            Edit copy
           </button>
         )}
         <span class="spacer" />

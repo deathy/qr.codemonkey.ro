@@ -199,7 +199,7 @@ function unescapeICalText(s: string): string {
     .replace(/\\\\/g, '\\');
 }
 
-function escapeICalText(s: string): string {
+export function escapeICalText(s: string): string {
   return s
     .replace(/\\/g, '\\\\')
     .replace(/\n/g, '\\n')
@@ -584,7 +584,7 @@ export function toVCard(c: ContactData): string {
   return lines.join('\r\n') + '\r\n';
 }
 
-function formatICalUTC(d: Date, allDay: boolean): string {
+export function formatICalUTC(d: Date, allDay: boolean): string {
   const p = (n: number) => String(n).padStart(2, '0');
   if (allDay) {
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`;
