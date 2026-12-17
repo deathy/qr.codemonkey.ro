@@ -539,6 +539,24 @@ input[type='datetime-local'] {
   height: 20px;
   accent-color: var(--accent);
 }
+.compose-section {
+  margin: 8px 0 -4px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+/* Two short fields side by side (street + no., postcode + town). */
+.compose-pair {
+  display: grid;
+  grid-template-columns: 3fr 1fr;
+  gap: 8px;
+}
+.compose-pair.narrow-first {
+  grid-template-columns: 1fr 2fr;
+}
+.compose-pair .compose-row {
+  min-width: 0;
+}
 .compose-help {
   margin: -6px 0 0;
   font-size: 0.78rem;

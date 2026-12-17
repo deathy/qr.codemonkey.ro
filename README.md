@@ -41,8 +41,9 @@ it doesn't need.
   SVG, or share. Rendered on-device, nothing uploaded. A **full-screen view** shows
   it big enough for a gate or till scanner, turning wide codes (boarding passes) sideways.
 - **Type in a code by hand** (History → **+ New**) in any of those formats, with a live
-  preview: EAN/UPC check digits are worked out for you, and QR & other 2D codes get
-  forms for Wi-Fi, contacts, links, email, phone, SMS, locations and events. Saved to
+  preview: EAN/UPC check digits are worked out for you, and QR codes get forms for
+  Wi-Fi, contacts, links, email, phone, SMS, locations, events and **Swiss QR-bills**
+  (validated IBAN and references, drawn with the Swiss cross). Saved to
   history (tagged "Manual") and shown, exported and shared just like scans; **Edit copy**
   re-opens any entry pre-filled.
 

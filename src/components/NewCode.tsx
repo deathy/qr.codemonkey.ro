@@ -6,6 +6,7 @@ import { withCheckDigit } from '../lib/check-digit';
 import {
   compose,
   prefillFor,
+  hasContentForms,
   COMPOSE_KINDS,
   EMPTY_FIELDS,
   type ComposeFields,
@@ -15,17 +16,34 @@ import { formatLabel } from '../lib/content';
 import { CodeImage } from './CodeImage';
 
 // "New code": type in a code by hand (or edit a copy of an existing entry),
-// see it drawn live, and save it to history as a manual entry. 2D formats get
-// a form per content type (Wi-Fi, contact, …); 1D formats take their data as
-// typed. Validation is barcodeSpec's, so "valid here" = "renders in History".
+// see it drawn live, and save it to history as a manual entry. QR codes get a
+// form per content type (Wi-Fi, contact, QR-bill, …); other formats take their
+// data as typed. Validation is barcodeSpec's, so "valid here" = "renders in
+// History".
 
 const FORMAT_GROUPS: { label: string; formats: string[] }[] = [
   { label: '2D', formats: ['qr_code', 'aztec', 'data_matrix', 'pdf417'] },
   { label: 'Retail', formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] },
   { label: 'Industrial', formats: ['code_128', 'code_39', 'code_93', 'codabar', 'itf'] }
 ];
-const MATRIX = new Set(FORMAT_GROUPS[0].formats);
 const DIGITS_ONLY = new Set(['ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf']);
+
+/** Where each format is typically found, shown in the format list. */
+const FORMAT_HINTS: Record<string, string> = {
+  qr_code: 'most common',
+  aztec: 'train & plane tickets',
+  data_matrix: 'small parts, medicine packs',
+  pdf417: 'boarding passes, ID cards',
+  ean_13: 'products, worldwide',
+  ean_8: 'small products',
+  upc_a: 'products, US & Canada',
+  upc_e: 'small products, US & Canada',
+  code_128: 'shipping labels, logistics',
+  code_39: 'badges, industry',
+  code_93: 'logistics',
+  codabar: 'libraries, blood banks',
+  itf: 'shipping cartons'
+};
 
 const LINEAR_HELP: Record<string, string> = {
   ean_13: '12 digits (the check digit is added) or all 13',
@@ -55,7 +73,7 @@ interface Props {
 }
 
 type Evaluated =
-  | { ok: true; format: string; code: string; spec: BarcodeSpec; added?: string }
+  | { ok: true; format: string; code: string; spec: BarcodeSpec; notice?: string }
   | { ok: false; reason: string };
 
 function evaluate(format: string, kind: ComposeKind, fields: ComposeFields): Evaluated {
@@ -67,14 +85,15 @@ function evaluate(format: string, kind: ComposeKind, fields: ComposeFields): Eva
   if (!cd.ok) return cd;
   const spec = barcodeSpec(format, cd.code);
   if (!spec.ok) return spec;
-  return { ok: true, format, code: cd.code, spec: spec.spec, added: cd.added };
+  const notice = built.note ?? (cd.added ? `Check digit ${cd.added} added: ${cd.code}` : undefined);
+  return { ok: true, format, code: cd.code, spec: spec.spec, notice };
 }
 
 function initialState(initial?: NewCodeInit): { format: string; kind: ComposeKind; fields: ComposeFields } {
   if (!initial) return { format: 'qr_code', kind: 'text', fields: EMPTY_FIELDS };
   const f = normalizeFormat(initial.format);
   const format = (RENDERABLE_FORMATS as readonly string[]).includes(f) ? f : 'qr_code';
-  const pre = MATRIX.has(format) ? prefillFor(initial.code) : { kind: 'text' as const, fields: { text: initial.code } };
+  const pre = hasContentForms(format) ? prefillFor(initial.code) : { kind: 'text' as const, fields: { text: initial.code } };
   return { format, kind: pre.kind, fields: { ...EMPTY_FIELDS, [pre.kind]: pre.fields } };
 }
 
@@ -130,8 +149,10 @@ export function NewCode({ initial, onSave, onClose }: Props) {
   // Key of the last preview that drew successfully: Save needs the shown one.
   const [drawn, setDrawn] = useState<string | null>(null);
 
-  const matrix = MATRIX.has(format);
-  const activeKind: ComposeKind = matrix ? kind : 'text';
+  // `kind` is remembered across format changes: leaving QR Code shows the plain
+  // data field, and coming back restores the form as it was.
+  const forms = hasContentForms(format);
+  const activeKind: ComposeKind = forms ? kind : 'text';
   const current = useMemo(() => evaluate(format, activeKind, fields), [format, activeKind, fields]);
   const [shown, setShown] = useState<Evaluated>(current);
   useEffect(() => {
@@ -161,15 +182,6 @@ export function NewCode({ initial, onSave, onClose }: Props) {
 
   function patch<K extends ComposeKind>(k: K, p: Partial<ComposeFields[K]>) {
     setFields((f) => ({ ...f, [k]: { ...f[k], ...p } }));
-  }
-
-  function changeFormat(next: string) {
-    // Leaving the 2D group: carry the form's content over as text, so it isn't lost.
-    if (!MATRIX.has(next) && matrix && kind !== 'text') {
-      const built = compose(kind, fields[kind]);
-      if (built.ok) patch('text', { text: built.text });
-    }
-    setFormat(next);
   }
 
   function changeKind(next: ComposeKind) {
@@ -208,12 +220,12 @@ export function NewCode({ initial, onSave, onClose }: Props) {
       </div>
 
       <Row label="Format">
-        <select value={format} onChange={(ev) => changeFormat((ev.target as HTMLSelectElement).value)}>
+        <select value={format} onChange={(ev) => setFormat((ev.target as HTMLSelectElement).value)}>
           {FORMAT_GROUPS.map((g) => (
             <optgroup key={g.label} label={g.label}>
               {g.formats.map((f) => (
                 <option key={f} value={f}>
-                  {formatLabel(f)}
+                  {formatLabel(f)} ({FORMAT_HINTS[f]})
                 </option>
               ))}
             </optgroup>
@@ -221,7 +233,7 @@ export function NewCode({ initial, onSave, onClose }: Props) {
         </select>
       </Row>
 
-      {matrix && (
+      {forms && (
         <Row label="Content">
           <select value={kind} onChange={(ev) => changeKind((ev.target as HTMLSelectElement).value as ComposeKind)}>
             {COMPOSE_KINDS.map((k) => (
@@ -238,11 +250,7 @@ export function NewCode({ initial, onSave, onClose }: Props) {
       </div>
 
       {!shown.ok && <p class="compose-msg">{shown.reason}</p>}
-      {shown.ok && shown.added && (
-        <p class="compose-msg ok">
-          Check digit {shown.added} added: <code>{shown.code}</code>
-        </p>
-      )}
+      {shown.ok && shown.notice && <p class="compose-msg ok">{shown.notice}</p>}
 
       {shown.ok && previewEntry && (
         <CodeImage
@@ -401,6 +409,52 @@ function KindFields({
           />
           <Input label="Longitude" inputMode="decimal" plain placeholder="26.1025" value={g.lng} onValue={(lng) => patch('geo', { lng })} />
           <Input label="Place name (optional)" value={g.label} onValue={(label) => patch('geo', { label })} />
+        </>
+      );
+    }
+    case 'swissqr': {
+      const b = fields.swissqr;
+      const set = (p: Partial<ComposeFields['swissqr']>) => patch('swissqr', p);
+      return (
+        <>
+          <Input label="Account (IBAN)" plain placeholder="CH44 3199 9123 0008 8901 2" value={b.iban} onValue={(iban) => set({ iban })} />
+          <p class="compose-section">Payable to</p>
+          <Input label="Name" value={b.name} onValue={(name) => set({ name })} />
+          <div class="compose-pair">
+            <Input label="Street" value={b.street} onValue={(street) => set({ street })} />
+            <Input label="No." value={b.building} onValue={(building) => set({ building })} />
+          </div>
+          <div class="compose-pair narrow-first">
+            <Input label="Postcode" value={b.postcode} onValue={(postcode) => set({ postcode })} />
+            <Input label="Town" value={b.town} onValue={(town) => set({ town })} />
+          </div>
+          <Input label="Country (2 letters)" plain value={b.country} onValue={(country) => set({ country })} />
+          <p class="compose-section">Payment</p>
+          <div class="compose-pair" style={{ gridTemplateColumns: '2fr 1fr' }}>
+            <Input label="Amount (optional)" inputMode="decimal" plain placeholder="payer fills in" value={b.amount} onValue={(amount) => set({ amount })} />
+            <Row label="Currency">
+              <select value={b.currency} onChange={(ev) => set({ currency: (ev.target as HTMLSelectElement).value as 'CHF' | 'EUR' })}>
+                <option value="CHF">CHF</option>
+                <option value="EUR">EUR</option>
+              </select>
+            </Row>
+          </div>
+          <Input label="Reference (optional)" plain value={b.reference} onValue={(reference) => set({ reference })} />
+          <p class="compose-help">
+            A QR-IBAN needs a 27-digit QR reference (26 digits: the check digit is added). Other IBANs take an RF creditor reference, or none.
+          </p>
+          <Input label="Additional information (optional)" value={b.message} onValue={(message) => set({ message })} />
+          <p class="compose-section">Payable by (optional)</p>
+          <Input label="Name" value={b.debtorName} onValue={(debtorName) => set({ debtorName })} />
+          <div class="compose-pair">
+            <Input label="Street" value={b.debtorStreet} onValue={(debtorStreet) => set({ debtorStreet })} />
+            <Input label="No." value={b.debtorBuilding} onValue={(debtorBuilding) => set({ debtorBuilding })} />
+          </div>
+          <div class="compose-pair narrow-first">
+            <Input label="Postcode" value={b.debtorPostcode} onValue={(debtorPostcode) => set({ debtorPostcode })} />
+            <Input label="Town" value={b.debtorTown} onValue={(debtorTown) => set({ debtorTown })} />
+          </div>
+          <Input label="Country (2 letters)" plain value={b.debtorCountry} onValue={(debtorCountry) => set({ debtorCountry })} />
         </>
       );
     }

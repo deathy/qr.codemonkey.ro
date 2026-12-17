@@ -4,6 +4,7 @@
 // Pure: no DOM. Dates are built from their typed components in local time.
 
 import { escapeICalText, formatICalUTC, parsePayload, type Parsed } from './parse';
+import { buildSwissQr, swissQrFieldsFrom, EMPTY_SWISS_QR, type SwissQrFields } from './swiss-qr';
 
 /** Content kinds the New code screen offers a form for. */
 export type ComposeKind =
@@ -15,19 +16,32 @@ export type ComposeKind =
   | 'phone'
   | 'sms'
   | 'geo'
-  | 'calendar';
+  | 'calendar'
+  | 'swissqr';
 
+/** Labels, with what scanning each one lets a phone do. */
 export const COMPOSE_KINDS: { kind: ComposeKind; label: string }[] = [
-  { kind: 'text', label: 'Text' },
-  { kind: 'url', label: 'Link' },
-  { kind: 'wifi', label: 'Wi-Fi' },
-  { kind: 'contact', label: 'Contact' },
-  { kind: 'email', label: 'Email' },
-  { kind: 'phone', label: 'Phone' },
-  { kind: 'sms', label: 'SMS' },
-  { kind: 'geo', label: 'Location' },
-  { kind: 'calendar', label: 'Event' }
+  { kind: 'text', label: 'Text (shown as text)' },
+  { kind: 'url', label: 'Link (opens a website)' },
+  { kind: 'wifi', label: 'Wi-Fi (joins a network)' },
+  { kind: 'contact', label: 'Contact (saves a contact card)' },
+  { kind: 'email', label: 'Email (starts an email)' },
+  { kind: 'phone', label: 'Phone (calls a number)' },
+  { kind: 'sms', label: 'SMS (starts a text message)' },
+  { kind: 'geo', label: 'Location (opens a map)' },
+  { kind: 'calendar', label: 'Event (adds to a calendar)' },
+  { kind: 'swissqr', label: 'Swiss QR-bill (payment slip)' }
 ];
+
+/**
+ * Content forms are for QR codes only: phones' camera apps offer "join
+ * network", "add contact", payment etc. for QR codes, not for Aztec, Data
+ * Matrix or PDF417, and the Swiss QR-bill standard requires a QR code. Any
+ * other format takes its data as text.
+ */
+export function hasContentForms(format: string): boolean {
+  return format === 'qr_code';
+}
 
 /** All form fields, by kind. Strings as typed (checkboxes are booleans). */
 export interface ComposeFields {
@@ -57,6 +71,7 @@ export interface ComposeFields {
     location: string;
     description: string;
   };
+  swissqr: SwissQrFields;
 }
 
 export const EMPTY_FIELDS: ComposeFields = {
@@ -68,10 +83,12 @@ export const EMPTY_FIELDS: ComposeFields = {
   phone: { number: '' },
   sms: { number: '', message: '' },
   geo: { lat: '', lng: '', label: '' },
-  calendar: { summary: '', allDay: false, start: '', end: '', location: '', description: '' }
+  calendar: { summary: '', allDay: false, start: '', end: '', location: '', description: '' },
+  swissqr: EMPTY_SWISS_QR
 };
 
-export type ComposeResult = { ok: true; text: string } | { ok: false; reason: string };
+/** `note`: something the builder did for you, worth showing (e.g. a check digit added). */
+export type ComposeResult = { ok: true; text: string; note?: string } | { ok: false; reason: string };
 
 const ok = (text: string): ComposeResult => ({ ok: true, text });
 const fail = (reason: string): ComposeResult => ({ ok: false, reason });
@@ -245,6 +262,8 @@ export function compose<K extends ComposeKind>(kind: K, fields: ComposeFields[K]
       return buildGeo(f);
     case 'calendar':
       return buildCalendar(f);
+    case 'swissqr':
+      return buildSwissQr(f);
     default:
       return fail('Unknown content type');
   }
@@ -297,6 +316,15 @@ function sameContent(a: Parsed, b: Parsed): boolean {
  */
 export function prefillFor(code: string): Prefill {
   const parsed = parsePayload(code);
+  if (parsed.kind === 'swissqr') {
+    // A bill is payment data: only use the form when it rebuilds the payload
+    // line for line (line endings aside), not merely the same displayed fields.
+    const fields = swissQrFieldsFrom(code);
+    const rebuilt = fields && buildSwissQr(fields);
+    const lines = (t: string) => t.trim().split(/\r?\n/).join('\n');
+    if (fields && rebuilt?.ok && lines(rebuilt.text) === lines(code)) return { kind: 'swissqr', fields };
+    return { kind: 'text', fields: { text: code } };
+  }
   const form = formFor(parsed);
   if (form) {
     const rebuilt = compose(form.kind, form.fields);

@@ -290,7 +290,8 @@ features, not incidentals.
   entry was created (the export's `scannedAt` keeps its name for compatibility).
   Manual entries are immutable like scans (D6); to change one, **Edit copy** opens
   New code pre-filled and saves a new entry. Edit copy works on scans too.
-- **Screen:** pick the format (all 13 we scan), then enter the data. Validation is
+- **Screen:** pick the format (all 13 we scan; each listed with where it's typically
+  found, e.g. "PDF417 (boarding passes, ID cards)"), then enter the data. Validation is
   `barcodeSpec`'s, so "valid here" means "renders in History"; the preview reuses
   D17's renderer, and **Save** only enables once it has actually drawn (the encoder
   can still refuse valid-looking data, e.g. text too long for a QR code). Typing
@@ -301,17 +302,32 @@ features, not incidentals.
   what a scan would have stored; a full code with a wrong check digit names the right
   one. UPC-E's is the check digit of its UPC-A expansion. Tests cross-check every
   result against bwip-js, which verifies check digits itself.
-- **Content forms** (2D formats; `src/lib/compose.ts`): Text, Link, Wi-Fi, Contact,
-  Email, Phone, SMS, Location, Event. Each builds the text that `parse.ts` reads back
+- **Content forms** (`src/lib/compose.ts`), **QR Code only**: Text, Link, Wi-Fi,
+  Contact, Email, Phone, SMS, Location, Event, Swiss QR-bill, each labelled with what
+  scanning it does ("Wi-Fi (joins a network)"). Phone cameras only act on this content
+  in QR codes, and the QR-bill standard requires one, so other formats get a plain data
+  field. The chosen form is remembered: switch away from QR Code and back, and it is
+  restored as it was. Each builds the text that `parse.ts` reads back
   into the same card, and the tests check exactly that round trip (plus a real QR
   encode → ZXing decode for the escaping-heavy ones). Formats chosen for scanner
   compatibility: `WIFI:` with MeCard escaping, vCard 3.0 (N + FN), `mailto:`, `tel:`,
   `SMSTO:number:message`, `geo:lat,lng?q=label`, and a bare `VEVENT` with timed
   events in UTC and all-day events as `VALUE=DATE` with an exclusive end. Boarding
-  passes, SEPA, QR-bill and OTP have no form: building those by hand is rarely
-  useful and easy to get wrong; Text still accepts them.
+  passes, SEPA and OTP have no form: building those by hand is rarely useful and easy
+  to get wrong; Text still accepts them.
+- **Swiss QR-bill form** (`src/lib/swiss-qr.ts`, Swiss Implementation Guidelines 2.x):
+  CH/LI IBAN (mod-97 checked), structured payee and optional payer address (combined
+  "K" addresses are no longer allowed), optional amount (`1'234.50` accepted, stored as
+  `1234.50`), CHF/EUR, reference and message, with the standard's length limits and
+  permitted character set. The reference type follows from the account: a QR-IBAN
+  (institution id 30000-31999) must carry a 27-digit QR reference (26 digits: the
+  mod-10 recursive check digit is added); any other IBAN takes an ISO 11649 `RF…`
+  creditor reference or none. Bill information and alternative schemes are not offered.
+  Tests reproduce the SIX specimen bill line for line and decode it from a real QR.
 - **Edit copy pre-fill:** opens a form only when rebuilding from it parses to exactly
-  the same content (e.g. a `WIFI:T:SAE` or a `mailto:` with `cc` opens as Text);
+  the same content (e.g. a `WIFI:T:SAE` or a `mailto:` with `cc` opens as Text); a
+  QR-bill only when the form rebuilds the payload line for line (no bill information,
+  structured addresses, amounts already in `0.00` form);
   contacts and events always open as Text, since they can carry far more than the
   form holds. Text keeps the code byte for byte.
 - **Also fixed:** an all-day event's end (exclusive in iCalendar) is now shown as its

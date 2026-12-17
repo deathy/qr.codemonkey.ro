@@ -40,7 +40,8 @@ Phased, so the app is useful early and stays focused. Checkboxes track the MVP.
 - [x] Full-screen "show to scanner" view: auto-rotates wide codes, whole-pixel
       modules, wake lock (see D17)
 - [x] Manual entries: type in any code (all 13 formats, check digits worked out) with
-      forms for Wi-Fi / contact / link / email / phone / SMS / location / event; saved
+      QR forms for Wi-Fi / contact / link / email / phone / SMS / location / event /
+      Swiss QR-bill; saved
       to history like scans, plus **Edit copy** of any entry (see D18)
 - [ ] Search / filter history (by text, format, date)
 - [ ] Pinch-to-zoom in the viewport (tap-to-focus, sound, haptics already done)
