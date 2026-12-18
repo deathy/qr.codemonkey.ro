@@ -44,6 +44,14 @@ export async function addEntry(entry: ScanEntry, image?: Blob): Promise<void> {
   await tx.done;
 }
 
+/** Add several new entries (a batch of labels) in one transaction. */
+export async function addEntries(entries: ScanEntry[]): Promise<void> {
+  const database = await db();
+  const tx = database.transaction('entries', 'readwrite');
+  for (const entry of entries) await tx.store.put(entry);
+  await tx.done;
+}
+
 /**
  * Add imported entries in one transaction, skipping any whose id already exists.
  * Returns how many were added and how many were skipped as duplicates.

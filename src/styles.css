@@ -556,6 +556,9 @@ input[type='datetime-local'] {
   grid-template-columns: 3fr 1fr;
   gap: 8px;
 }
+.compose-pair.even {
+  grid-template-columns: 1fr 1fr;
+}
 .compose-pair.narrow-first {
   grid-template-columns: 1fr 2fr;
 }
@@ -614,6 +617,114 @@ input[type='datetime-local'] {
 }
 .compose-actions button {
   padding: 12px 18px;
+}
+
+/* Mode switch at the top of New code. */
+.compose-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  border: 1px solid var(--bg-elev-2);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.compose-modes button {
+  border: none;
+  border-radius: 0;
+  justify-content: center;
+  background: transparent;
+  color: var(--text-dim);
+}
+.compose-modes button.active {
+  background: var(--bg-elev-2);
+  color: var(--accent);
+}
+
+/* ---------- label sheets ---------- */
+/* Page preview: white page, page 1 scaled down to the available width. */
+.label-preview {
+  position: relative;
+  width: 100%;
+  background: #fff;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.label-preview-page {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: top left;
+}
+.label-preview-wait {
+  display: block;
+  padding: 16px;
+  color: #64748b;
+}
+/* Show where the labels are in the preview, even without cut lines. */
+.label-preview .label:not(.cut) {
+  outline: 0.3mm solid #e2e8f0;
+  outline-offset: -0.15mm;
+}
+.label-page {
+  position: relative;
+  background: #fff;
+  overflow: hidden;
+}
+.label {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.label img {
+  display: block;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  object-fit: contain;
+}
+.label-text {
+  flex: 0 0 auto;
+  max-width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  line-height: 1;
+  color: #000;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.label.cut {
+  outline: 0.2mm dashed #94a3b8;
+  outline-offset: -0.1mm;
+}
+/* Printing: only the label pages, at true size, one per sheet. */
+.print-sheet {
+  display: none;
+}
+@media print {
+  html,
+  body {
+    height: auto !important;
+    background: #fff !important;
+  }
+  body > *:not(.print-sheet) {
+    display: none !important;
+  }
+  .print-sheet {
+    display: block;
+  }
+  .label-page {
+    break-after: page;
+  }
+  .label-page:last-child {
+    break-after: auto;
+  }
 }
 
 /* ---------- settings ---------- */

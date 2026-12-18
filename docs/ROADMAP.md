@@ -46,6 +46,8 @@ Phased, so the app is useful early and stays focused. Checkboxes track the MVP.
       to history like scans, plus **Edit copy** of any entry (see D18)
 - [x] GS1 product data: GS1 DataMatrix / GS1-128 read into named fields, kept when
       scanning with ZXing, redrawn with their FNC1s (see D19)
+- [x] Batch / sequence labels: a numbered run or copies of one code, on Avery-style
+      label sheets or plain A4, printed / saved as PDF via the browser (see D20)
 - [ ] Check what the native detector returns for GS1 codes on a real device (D19)
 - [ ] Search / filter history (by text, format, date)
 - [ ] Pinch-to-zoom in the viewport (tap-to-focus, sound, haptics already done)
@@ -60,7 +62,6 @@ Phased, so the app is useful early and stays focused. Checkboxes track the MVP.
 - [ ] Open-source the repository publicly
 - [ ] (Maybe) opt-in privacy-respecting analytics via PostHog
 - [ ] (Maybe) decode from a chosen image file, if a real need appears
-- [ ] Batch / sequence labels: N codes with a counter (ASSET-0001…), one printable sheet
 - [ ] Encoder options on New code (QR error-correction level, Data Matrix shape,
       size). Typing in codes shipped as manual entries (D18).
 

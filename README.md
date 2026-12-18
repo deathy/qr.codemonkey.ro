@@ -49,6 +49,10 @@ it doesn't need.
   **GS1 product data** form (GTIN, batch, expiry, serial). Saved to
   history (tagged "Manual") and shown, exported and shared just like scans; **Edit copy**
   re-opens any entry pre-filled.
+- **Print label sheets** (New code → Labels): a numbered run (ASSET-0001 … ASSET-0100)
+  or copies of one code, in any format, on common Avery sheets (A4 / US Letter) or plain
+  A4 with cut lines. Prints through the browser, so "Save as PDF" works too; warns when
+  codes would come out too small to scan.
 
 ## How it scans
 

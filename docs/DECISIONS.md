@@ -390,3 +390,33 @@ features, not incidentals.
   need separators. Stored as the format's symbology identifier + element string
   (`]d2…` / `]C1…`), i.e. what a GS1-aware scanner transmits, so the entry always says
   it is GS1. Tests round-trip both formats through bwip-js and ZXing.
+
+## D20 — Batch / sequence labels
+
+- **Problem:** tagging assets, shelves or stock needs a run of codes (ASSET-0001 …
+  ASSET-0100) on label sheets, or a stack of copies of one code (Wi-Fi stickers).
+  Typing them one by one and laying them out by hand isn't realistic.
+- **Decision:** New code gets a **One code | Labels** switch. Labels takes text before
+  and after a running number (start, step, zero-padding digits, count) in any of the 13
+  formats; with the counter off it makes copies of one code. Up to 500 labels a batch.
+  Every distinct code is checked with `barcodeSpec` before anything is drawn, and
+  EAN/UPC runs get their check digits per code (`src/lib/series.ts`, pure + tested).
+- **Sheets:** presets from Avery's published templates: L7160 (A4, 3 × 7, 63.5 ×
+  38.1 mm), L7163 (2 × 7, 99.1 × 38.1), L7651 (5 × 13, 38.1 × 21.2), 3474 (3 × 8, 70 ×
+  37), 5160 (US Letter, 3 × 10, 2⅝ × 1 in), plus plain A4 4 × 6 with cut lines. Tests
+  check every label lies within its page.
+- **Printing, not PDF generation:** the pages are HTML positioned in millimetres with
+  each code as an SVG image (sharp at any printer resolution), put in a container the
+  print stylesheet shows while hiding the app, with `@page { size; margin: 0 }`; the
+  browser's print dialog prints them or saves a PDF. No PDF library, so no new
+  dependency (D13). Users must print at actual size with no margins; the screen says so.
+  Page 1 is shown as a scaled preview with the page count.
+- **Too small to scan:** the smallest module (bar / square) is computed from the code's
+  size in bwip-js drawing units at scale 1 (2 units per module for matrix codes, 1 for
+  linear codes and PDF417, verified) and the label's inner box; below 0.25 mm the
+  screen warns. 2D codes can have their text printed under them; 1D codes already
+  carry it.
+- **History:** optional and collapsed ("Keep these codes in history"), so a 100-label
+  run doesn't flood the list by default. Distinct codes only (copies are one entry),
+  saved in one IndexedDB transaction, first code on top.
+

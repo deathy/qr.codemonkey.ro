@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { ComponentChildren } from 'preact';
 import type { ScanEntry } from '../lib/types';
 import { barcodeSpec, normalizeFormat, RENDERABLE_FORMATS, type BarcodeSpec } from '../lib/barcode-spec';
 import { withCheckDigit } from '../lib/check-digit';
@@ -17,6 +16,8 @@ import {
 import { formatLabel } from '../lib/content';
 import { gs1Prefix } from '../lib/gs1';
 import { CodeImage } from './CodeImage';
+import { Row, Input } from './form';
+import { LabelsForm } from './LabelsForm';
 
 // "New code": type in a code by hand (or edit a copy of an existing entry),
 // see it drawn live, and save it to history as a manual entry. QR codes get a
@@ -72,6 +73,8 @@ interface Props {
   /** Pre-fill from an existing entry ("Edit copy"). */
   initial?: NewCodeInit;
   onSave: (format: string, code: string, note: string) => Promise<void>;
+  /** Save a batch of codes (Labels mode). */
+  onSaveMany: (format: string, codes: string[], note: string) => Promise<void>;
   onClose: () => void;
 }
 
@@ -104,48 +107,6 @@ function initialState(initial?: NewCodeInit): { format: string; kind: ComposeKin
   const format = (RENDERABLE_FORMATS as readonly string[]).includes(f) ? f : 'qr_code';
   const pre = prefillFor(initial.code, format);
   return { format, kind: pre.kind, fields: { ...EMPTY_FIELDS, [pre.kind]: pre.fields } };
-}
-
-function Row({ label, children }: { label: string; children: ComponentChildren }) {
-  return (
-    <label class="compose-row">
-      <span class="compose-label">{label}</span>
-      {children}
-    </label>
-  );
-}
-
-type InputProps = {
-  label: string;
-  value: string;
-  onValue: (v: string) => void;
-  type?: 'text' | 'url' | 'email' | 'tel' | 'date' | 'datetime-local';
-  inputMode?: 'numeric' | 'decimal';
-  placeholder?: string;
-  multiline?: boolean;
-  plain?: boolean; // no autocorrect / autocapitalise (addresses, codes)
-};
-
-function Input({ label, value, onValue, type = 'text', inputMode, placeholder, multiline, plain }: InputProps) {
-  const common = {
-    value,
-    placeholder,
-    inputMode,
-    spellcheck: plain ? false : undefined,
-    autocapitalize: plain ? ('off' as const) : undefined,
-    autocomplete: 'off',
-    onInput: (ev: Event) => onValue((ev.target as HTMLInputElement).value)
-  };
-  return (
-    <Row label={label}>
-      {multiline ? (
-        <textarea rows={4} {...common} />
-      ) : (
-        // Preact types `type` as a union of per-type attribute sets; ours are all text-like.
-        <input {...common} type={type as 'text'} />
-      )}
-    </Row>
-  );
 }
 
 /** One entry of a repeatable list (phones, emails): input plus a remove button. */
@@ -187,8 +148,9 @@ function ListInput({
   );
 }
 
-export function NewCode({ initial, onSave, onClose }: Props) {
+export function NewCode({ initial, onSave, onSaveMany, onClose }: Props) {
   const [state] = useState(() => initialState(initial));
+  const [mode, setMode] = useState<'one' | 'labels'>('one');
   const [format, setFormat] = useState(state.format);
   const [kind, setKind] = useState<ComposeKind>(state.kind);
   const [fields, setFields] = useState<ComposeFields>(state.fields);
@@ -268,6 +230,17 @@ export function NewCode({ initial, onSave, onClose }: Props) {
         <h2>{initial ? 'Edit copy' : 'New code'}</h2>
       </div>
 
+      {!initial && (
+        <div class="compose-modes" role="tablist">
+          <button role="tab" aria-selected={mode === 'one'} class={mode === 'one' ? 'active' : ''} onClick={() => setMode('one')}>
+            One code
+          </button>
+          <button role="tab" aria-selected={mode === 'labels'} class={mode === 'labels' ? 'active' : ''} onClick={() => setMode('labels')}>
+            Labels
+          </button>
+        </div>
+      )}
+
       <Row label="Format">
         <select value={format} onChange={(ev) => setFormat((ev.target as HTMLSelectElement).value)}>
           {FORMAT_GROUPS.map((g) => (
@@ -282,6 +255,10 @@ export function NewCode({ initial, onSave, onClose }: Props) {
         </select>
       </Row>
 
+      {mode === 'labels' ? (
+        <LabelsForm format={format} help={LINEAR_HELP[format]} onSaveMany={onSaveMany} />
+      ) : (
+        <>
       {forms && (
         <Row label="Content">
           <select value={activeKind} onChange={(ev) => changeKind((ev.target as HTMLSelectElement).value as ComposeKind)}>
@@ -318,6 +295,8 @@ export function NewCode({ initial, onSave, onClose }: Props) {
           Save to history
         </button>
       </div>
+        </>
+      )}
     </div>
   );
 }
